@@ -1,4 +1,3 @@
-```html
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -640,7 +639,7 @@
         const BOUNCE_SOUND_COOLDOWN = 0.055; // 碰撞音效防連發冷卻 (秒)
 
         const DICE_TYPES = [
-            { id: 'D4',  sides: 4,  label: 'D4',  title: 'D4 · 正四面體',     restY: 0.44,  collisionRadius: 0.62 },
+            { id: 'D4',  sides: 4,  label: 'D4',  title: 'D4 · 正四面體',     restY: 0.28,  collisionRadius: 0.62, readMode: 'bottom' },
             { id: 'D6',  sides: 6,  label: 'D6',  title: 'D6 · 經典六面骰',   restY: 0.575, collisionRadius: 0.72 },
             { id: 'D8',  sides: 8,  label: 'D8',  title: 'D8 · 正八面體',     restY: 0.52,  collisionRadius: 0.68 },
             { id: 'D10', sides: 10, label: 'D10', title: 'D10 · 十角偏方面體', restY: 0.54,  collisionRadius: 0.68 },
@@ -1105,7 +1104,146 @@
         }
 
         // ------------------------------------------
-        // 3.3 通用柏拉圖多面體建構器 (D4 / D8 / D12 / D20)
+        // 3.2b D4 正四面體（獨立處理）
+        //   每面印 3 個數字，各自靠向一條邊、字底朝邊。
+        //   面 F 靠近「與面 G 共用的邊」處印 G 的數字，
+        //   因此落地後三個可見面「底邊」的數字都等於貼地那面的數字 = 擲骰結果。
+        // ------------------------------------------
+        const D4_RADIUS = 0.84;              // 外接球半徑；平放時中心高度 = R/3 = 0.28
+        const D4_TEX_SIZE = 512;
+        const D4_TRI_SIDE = 470;             // 貼圖中正三角形邊長 (px)
+        const D4_TEX_CORNERS = (() => {
+            const h = D4_TRI_SIDE * Math.sqrt(3) / 2;
+            const cx = D4_TEX_SIZE / 2;
+            const cy = D4_TEX_SIZE / 2 + h / 6;   // 讓三角形重心落在貼圖中心
+            const gy = cy;                         // 重心 y
+            const top = gy - (2 / 3) * h;
+            const bottom = gy + h / 3;
+            return [
+                [cx, top],                         // corner 0
+                [cx - D4_TRI_SIDE / 2, bottom],    // corner 1
+                [cx + D4_TRI_SIDE / 2, bottom]     // corner 2
+            ];
+        })();
+        let d4CornerLabels = null;           // d4CornerLabels[faceIndex][corner] = 該角對邊要印的數字
+
+        function buildD4Geometry() {
+            const base = new THREE.TetrahedronGeometry(D4_RADIUS, 0);
+            const src = base.index ? base.toNonIndexed() : base;
+            const pos = src.attributes.position;
+            const faceCount = pos.count / 3;
+
+            const faces = [];
+            for (let f = 0; f < faceCount; f++) {
+                const v = [0, 1, 2].map(k => new THREE.Vector3().fromBufferAttribute(pos, f * 3 + k));
+                const n = new THREE.Vector3().subVectors(v[1], v[0])
+                    .cross(new THREE.Vector3().subVectors(v[2], v[0])).normalize();
+                const c = new THREE.Vector3().add(v[0]).add(v[1]).add(v[2]).divideScalar(3);
+                if (n.dot(c) < 0) { const t = v[1]; v[1] = v[2]; v[2] = t; n.negate(); }
+                faces.push({ verts: v, normal: n });
+            }
+
+            // 某頂點的「對面」= 不包含該頂點的那一面
+            const containsVertex = (face, p) => face.verts.some(q => q.distanceToSquared(p) < 1e-8);
+            d4CornerLabels = faces.map(face => face.verts.map(p => {
+                const opposite = faces.findIndex(other => !containsVertex(other, p));
+                return opposite + 1;
+            }));
+
+            const positions = [];
+            const uvs = [];
+            const normals = [];
+            const geo = new THREE.BufferGeometry();
+            faces.forEach((face, f) => {
+                face.verts.forEach((p, k) => {
+                    positions.push(p.x, p.y, p.z);
+                    uvs.push(D4_TEX_CORNERS[k][0] / D4_TEX_SIZE, 1 - D4_TEX_CORNERS[k][1] / D4_TEX_SIZE);
+                });
+                normals.push(face.normal.clone());
+                geo.addGroup(f * 3, 3, f);
+            });
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+            geo.computeVertexNormals();
+            return { geometry: geo, normals };
+        }
+
+        function createD4FaceTexture(faceIndex, style) {
+            const size = D4_TEX_SIZE;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = style.baseColor;
+            ctx.fillRect(0, 0, size, size);
+
+            if (style.woodGrain) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(45, 22, 6, 0.18)';
+                ctx.lineWidth = 4;
+                for (let y = 0; y < size; y += 14) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, y);
+                    for (let x = 0; x <= size; x += 32) {
+                        ctx.lineTo(x, y + Math.sin(x * 0.015 + y * 0.04) * 6);
+                    }
+                    ctx.stroke();
+                }
+                ctx.restore();
+            }
+
+            const corners = D4_TEX_CORNERS;
+            const gx = (corners[0][0] + corners[1][0] + corners[2][0]) / 3;
+            const gy = (corners[0][1] + corners[1][1] + corners[2][1]) / 3;
+            const labels = d4CornerLabels[faceIndex];
+            const fontSize = 104;
+
+            ctx.font = `900 ${fontSize}px 'Inter', sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            for (let k = 0; k < 3; k++) {
+                const num = labels[k];
+                let inkColor = style.pipColor;
+                if (style.redPipNumbers && style.redPipNumbers.includes(num)) {
+                    inkColor = style.specialRedColor || '#dc2626';
+                }
+
+                // 對邊中點 → 數字靠向該邊，字頭朝向角 k（字底朝邊）
+                const a = corners[(k + 1) % 3];
+                const b = corners[(k + 2) % 3];
+                const mx = (a[0] + b[0]) / 2;
+                const my = (a[1] + b[1]) / 2;
+                const px = gx + (mx - gx) * 0.56;
+                const py = gy + (my - gy) * 0.56;
+                const ux = corners[k][0] - mx;
+                const uy = corners[k][1] - my;
+                const angle = Math.atan2(ux, -uy);
+
+                ctx.save();
+                ctx.translate(px, py);
+                ctx.rotate(angle);
+                if (style.id === 'cyber') {
+                    ctx.shadowColor = inkColor;
+                    ctx.shadowBlur = 22;
+                } else {
+                    ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+                    ctx.shadowBlur = 6;
+                    ctx.shadowOffsetY = 3;
+                }
+                ctx.fillStyle = inkColor;
+                ctx.fillText(String(num), 0, fontSize * 0.04);
+                ctx.restore();
+            }
+
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.anisotropy = 4;
+            return texture;
+        }
+
+        // ------------------------------------------
+        // 3.3 通用柏拉圖多面體建構器 (D8 / D12 / D20)
         // ------------------------------------------
         function buildPolyhedronGeometry(typeId) {
             let baseGeo;
@@ -1113,11 +1251,6 @@
             let verticalBias = 0.0;
 
             switch (typeId) {
-                case 'D4':
-                    baseGeo = new THREE.TetrahedronGeometry(0.84, 0);
-                    uvScale = 0.44;
-                    verticalBias = -0.04;
-                    break;
                 case 'D8':
                     baseGeo = new THREE.OctahedronGeometry(0.80, 0);
                     uvScale = 0.54;
@@ -1205,6 +1338,8 @@
                 let built;
                 if (typeId === 'D6') {
                     built = buildD6Geometry();
+                } else if (typeId === 'D4') {
+                    built = buildD4Geometry();
                 } else if (typeId === 'D10') {
                     built = buildD10Geometry();
                 } else {
@@ -1364,8 +1499,11 @@
             const style = DICE_STYLES.find(s => s.id === styleId) || DICE_STYLES[0];
             const materials = [];
 
+            if (typeId === 'D4') getDiceGeometryBundle('D4');   // 確保 D4 數字配置已建立
             for (let faceNum = 1; faceNum <= spec.sides; faceNum++) {
-                const tex = createDiceFaceTexture(typeId, faceNum, style);
+                const tex = typeId === 'D4'
+                    ? createD4FaceTexture(faceNum - 1, style)
+                    : createDiceFaceTexture(typeId, faceNum, style);
                 materials.push(new THREE.MeshStandardMaterial({
                     map: tex,
                     roughness: style.roughness,
@@ -1402,8 +1540,12 @@
             const faceIndex = Math.min(Math.max(value - 1, 0), bundle.normals.length - 1);
             const faceNormal = bundle.normals[faceIndex].clone().normalize();
             const worldUp = new THREE.Vector3(0, 1, 0);
+            // D4：指定的數值那面貼地朝下；其他骰子：朝上
+            const restDir = getDiceTypeSpec(typeId).readMode === 'bottom'
+                ? new THREE.Vector3(0, -1, 0)
+                : worldUp;
 
-            const alignQuat = new THREE.Quaternion().setFromUnitVectors(faceNormal, worldUp);
+            const alignQuat = new THREE.Quaternion().setFromUnitVectors(faceNormal, restDir);
             const yawQuat = new THREE.Quaternion().setFromAxisAngle(worldUp, yawAngle);
             return yawQuat.multiply(alignQuat);
         }
@@ -1433,6 +1575,37 @@
                 value: bestIndex + 1,
                 worldNormal,
                 alignment: maxDot
+            };
+        }
+
+        // 取得「讀數面」：一般骰子讀朝上面；D4 讀貼地（朝下）那一面。
+        // targetDir = 該面法向量最終要對齊的世界方向（用來把骰子放平）。
+        function detectRestFaceInfo(typeId, quaternion) {
+            const spec = getDiceTypeSpec(typeId);
+            if (spec.readMode !== 'bottom') {
+                const info = detectTopFaceInfo(typeId, quaternion);
+                info.targetDir = new THREE.Vector3(0, 1, 0);
+                return info;
+            }
+
+            const normals = getDiceGeometryBundle(typeId).normals;
+            const worldDown = new THREE.Vector3(0, -1, 0);
+            const tempNormal = new THREE.Vector3();
+            let bestIndex = 0;
+            let maxDot = -Infinity;
+            for (let i = 0; i < normals.length; i++) {
+                const dot = tempNormal.copy(normals[i]).applyQuaternion(quaternion).dot(worldDown);
+                if (dot > maxDot) {
+                    maxDot = dot;
+                    bestIndex = i;
+                }
+            }
+            return {
+                faceIndex: bestIndex,
+                value: bestIndex + 1,
+                worldNormal: normals[bestIndex].clone().applyQuaternion(quaternion).normalize(),
+                alignment: maxDot,
+                targetDir: worldDown
             };
         }
 
@@ -1660,8 +1833,8 @@
                     d.vel.set(0, 0, 0);
                     d.angularVel.set(0, 0, 0);
                     d.mesh.position.y = spec.restY;
-                    const topInfo = detectTopFaceInfo(state.diceType, d.mesh.quaternion);
-                    const flatQuat = new THREE.Quaternion().setFromUnitVectors(topInfo.worldNormal, new THREE.Vector3(0, 1, 0));
+                    const topInfo = detectRestFaceInfo(state.diceType, d.mesh.quaternion);
+                    const flatQuat = new THREE.Quaternion().setFromUnitVectors(topInfo.worldNormal, topInfo.targetDir);
                     d.mesh.quaternion.premultiply(flatQuat).normalize();
                     d.value = topInfo.value;
                 });
@@ -1887,8 +2060,8 @@
 
                 if (isOnGround && horizSpeed < 1.35 && angSpeed < 4.5) {
                     // 即時偵測當下哪一面最朝上（即底面最貼地），順應重力自然放平，絕不強扭水平朝向
-                    const topInfo = detectTopFaceInfo(state.diceType, d.mesh.quaternion);
-                    const gravityFlatQuat = new THREE.Quaternion().setFromUnitVectors(topInfo.worldNormal, worldUp);
+                    const topInfo = detectRestFaceInfo(state.diceType, d.mesh.quaternion);
+                    const gravityFlatQuat = new THREE.Quaternion().setFromUnitVectors(topInfo.worldNormal, topInfo.targetDir);
                     const targetFlatQuat = gravityFlatQuat.multiply(d.mesh.quaternion).normalize();
 
                     // 平滑模擬重力傾倒貼平（越接近放平越快穩定）
@@ -1896,7 +2069,7 @@
                     d.mesh.quaternion.slerp(targetFlatQuat, settleRate).normalize();
 
                     // 檢查是否已完全貼平且所有線速度與角速度歸零
-                    const newTopInfo = detectTopFaceInfo(state.diceType, d.mesh.quaternion);
+                    const newTopInfo = detectRestFaceInfo(state.diceType, d.mesh.quaternion);
                     if (newTopInfo.alignment > 0.9992 && horizSpeed < 0.06 && angSpeed < 0.25) {
                         d.mesh.quaternion.copy(targetFlatQuat);
                         d.mesh.position.y = restY;
@@ -1911,8 +2084,8 @@
 
                 // 極端情況安全保底（超過 3.8 秒強制依當前自然朝上面貼平靜止）
                 if (d.rollTime > 3.8 && !d.settled) {
-                    const finalTop = detectTopFaceInfo(state.diceType, d.mesh.quaternion);
-                    const flatQuat = new THREE.Quaternion().setFromUnitVectors(finalTop.worldNormal, worldUp);
+                    const finalTop = detectRestFaceInfo(state.diceType, d.mesh.quaternion);
+                    const flatQuat = new THREE.Quaternion().setFromUnitVectors(finalTop.worldNormal, finalTop.targetDir);
                     d.mesh.quaternion.premultiply(flatQuat).normalize();
                     d.mesh.position.y = restY;
                     d.vel.set(0, 0, 0);
@@ -1996,7 +2169,7 @@
 
             // 再次從每顆靜止骰子的最終世界座標朝上面讀取精確數值
             const values = diceObjects.map(d => {
-                const topInfo = detectTopFaceInfo(state.diceType, d.mesh.quaternion);
+                const topInfo = detectRestFaceInfo(state.diceType, d.mesh.quaternion);
                 d.value = topInfo.value;
                 return d.value;
             });
@@ -2279,4 +2452,3 @@
     </script>
 </body>
 </html>
-```
