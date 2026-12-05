@@ -1,0 +1,12 @@
+{
+  "name": "3d-dice-game",
+  "private": true,
+  "description": "把 src/index.html 打包成不需網路的單一檔案 index.html",
+  "scripts": {
+    "build": "node build/build.mjs"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.19",
+    "three": "0.128.0"
+  }
+}

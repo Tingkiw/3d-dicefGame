@@ -1,0 +1,2454 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>3D 桌遊立體擲骰器</title>
+
+    <!-- PWA 加入主畫面與全螢幕原生 App 設定 (允許直立與橫放自由旋轉) -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="3D桌遊骰子">
+    <meta name="application-name" content="3D桌遊骰子">
+    <meta name="theme-color" id="meta-theme-color" content="#0c3b28">
+
+    <!-- 動態生成的圖示與 Web App Manifest 掛載點 -->
+    <link rel="icon" type="image/png" id="app-favicon">
+    <link rel="apple-touch-icon" id="apple-touch-icon">
+    <link rel="manifest" id="app-manifest">
+
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 載入穩定版 Three.js r128 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Google Fonts: Inter & Noto Sans TC -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;800;900&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
+    <style>
+        /* 全螢幕防誤觸與手機原生 App 體驗優化 */
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100dvh;
+            overflow: hidden;
+            overscroll-behavior: none;
+            touch-action: manipulation;
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+            background-color: #0c3b28;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            cursor: pointer;
+            touch-action: none;
+        }
+        /* 隱藏捲軸但保留平滑捲動能力 */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        /* 毛玻璃面板特效 */
+        .glass-panel {
+            background: rgba(17, 24, 39, 0.78);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+        }
+        /* 總點數彈出動畫 */
+        @keyframes popIn {
+            0% { transform: scale(0.75) translateY(-6px); opacity: 0; }
+            70% { transform: scale(1.05) translateY(0); opacity: 1; }
+            100% { transform: scale(1) translateY(0); opacity: 1; }
+        }
+        .animate-pop {
+            animation: popIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        /* 按鈕按壓回饋 */
+        .btn-press {
+            transition: transform 0.1s ease, background-color 0.15s ease, opacity 0.15s ease;
+        }
+        .btn-press:active {
+            transform: scale(0.93);
+        }
+
+        /* =========================================================
+           自適應雙態佈局系統：直立模式 (Portrait) & 平板 (Tablet)
+           ========================================================= */
+        #hud-layer {
+            position: fixed;
+            inset: 0;
+            z-index: 10;
+            pointer-events: none;
+            padding-top: max(0.75rem, env(safe-area-inset-top));
+            padding-bottom: max(0.85rem, env(safe-area-inset-bottom));
+            padding-left: max(0.75rem, env(safe-area-inset-left));
+            padding-right: max(0.75rem, env(safe-area-inset-right));
+        }
+
+        /* 預設（直立模式）：上下分佈佈局 */
+        .hud-top-bar {
+            width: 100%;
+            max-width: 560px;
+            margin: 0 auto;
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 0.5rem;
+        }
+
+        .hud-result-wrapper {
+            width: 100%;
+            max-width: 560px;
+            margin: 0.65rem auto 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+        }
+
+        .hud-controls-wrapper {
+            position: fixed;
+            left: max(0.75rem, env(safe-area-inset-left));
+            right: max(0.75rem, env(safe-area-inset-right));
+            bottom: max(0.85rem, env(safe-area-inset-bottom));
+            max-width: 560px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            pointer-events: none;
+        }
+
+        .hud-left-controls,
+        .hud-right-controls {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            pointer-events: auto;
+        }
+
+        /* 平板直橫向（寬度 >= 768px 且高度充足）加大觸控舒適度 */
+        @media (min-width: 768px) and (min-height: 601px) {
+            .hud-top-bar,
+            .hud-result-wrapper,
+            .hud-controls-wrapper {
+                max-width: 600px;
+            }
+            #result-card {
+                padding: 0.85rem 2.25rem;
+            }
+            #total-score {
+                font-size: 3.5rem;
+                line-height: 1;
+            }
+            #btn-roll {
+                padding-top: 1rem;
+                padding-bottom: 1rem;
+                font-size: 1.15rem;
+            }
+        }
+
+        /* =========================================================
+           手機 / 小螢幕橫放模式 (Landscape, max-height: 600px)
+           左右側邊懸浮 HUD 分欄，將中央 3D 桌面完整讓給骰子！
+           ========================================================= */
+        @media (orientation: landscape) and (max-height: 600px) {
+            #hud-layer {
+                padding-top: max(0.5rem, env(safe-area-inset-top));
+                padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+                padding-left: max(0.75rem, env(safe-area-inset-left));
+                padding-right: max(0.75rem, env(safe-area-inset-right));
+            }
+
+            /* 頂部列：左側放歷史，右側放桌面與音效按鈕 */
+            .hud-top-bar {
+                max-width: 100%;
+                margin: 0;
+            }
+
+            /* 總點數卡片移至左上角歷史列下方，不再佔據畫面正中央 */
+            .hud-result-wrapper {
+                position: fixed;
+                top: calc(max(0.5rem, env(safe-area-inset-top)) + 2.35rem);
+                left: max(0.75rem, env(safe-area-inset-left));
+                width: auto;
+                max-width: 215px;
+                margin: 0;
+                align-items: flex-start;
+            }
+
+            #result-card {
+                padding: 0.4rem 0.95rem;
+                border-radius: 1rem;
+                min-width: 148px;
+                align-items: flex-start;
+            }
+
+            #result-card .score-row {
+                gap: 0.5rem;
+            }
+
+            #total-score {
+                font-size: 2rem;
+                line-height: 1.05;
+            }
+
+            #status-hint {
+                font-size: 10px;
+                margin-top: 0.1rem;
+            }
+
+            /* 底部控制區解除垂直堆疊，改為左右兩側靠邊懸浮欄 */
+            .hud-controls-wrapper {
+                position: static;
+                max-width: 100%;
+                margin: 0;
+            }
+
+            /* 左下側欄：多面骰種類 + 材質風格（具備高度上限與防溢出捲動） */
+            .hud-left-controls {
+                position: fixed;
+                left: max(0.75rem, env(safe-area-inset-left));
+                bottom: max(0.5rem, env(safe-area-inset-bottom));
+                width: clamp(185px, 27vw, 240px);
+                max-height: calc(100dvh - max(0.5rem, env(safe-area-inset-top)) - max(0.5rem, env(safe-area-inset-bottom)) - 6.7rem);
+                overflow-y: auto;
+                gap: 0.35rem;
+                padding-right: 2px;
+            }
+
+            .hud-left-controls .panel-box {
+                padding: 0.4rem 0.5rem;
+                border-radius: 0.9rem;
+            }
+
+            .hud-left-controls .panel-header {
+                margin-bottom: 0.25rem;
+                padding-left: 0.15rem;
+                padding-right: 0.15rem;
+            }
+
+            /* 橫放時 D4~D20 改為 3x2 緊湊網格，按鈕更好按 */
+            #dice-type-selector {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 0.25rem;
+            }
+
+            #dice-type-selector button {
+                height: 1.85rem;
+                font-size: 11px;
+                border-radius: 0.6rem;
+            }
+
+            /* 橫放時材質風格改為多行緊湊膠囊格，免水平滑動即可一眼點選 */
+            #style-selector {
+                flex-wrap: wrap;
+                overflow-x: visible;
+                gap: 0.25rem;
+                padding: 0;
+            }
+
+            #style-selector button {
+                padding: 0.25rem 0.45rem;
+                font-size: 10px;
+                border-radius: 0.55rem;
+                gap: 0.3rem;
+            }
+
+            /* 右下側欄：數量控制器 + 醒目擲骰大按鈕（右手拇指熱區） */
+            .hud-right-controls {
+                position: fixed;
+                right: max(0.75rem, env(safe-area-inset-right));
+                bottom: max(0.5rem, env(safe-area-inset-bottom));
+                width: clamp(175px, 25vw, 230px);
+                gap: 0.4rem;
+            }
+
+            .hud-right-controls .count-panel {
+                padding: 0.35rem;
+                border-radius: 0.9rem;
+                gap: 0.25rem;
+            }
+
+            #btn-minus,
+            #btn-plus {
+                width: 2.15rem;
+                height: 2.15rem;
+                font-size: 1.25rem;
+                border-radius: 0.65rem;
+            }
+
+            /* 橫放時數量區保留精簡快速按鈕與目前顆數徽章，避免擁擠 */
+            .quick-count-btn[data-count="3"],
+            .quick-count-btn[data-count="5"] {
+                display: none;
+            }
+
+            .quick-count-btn {
+                min-width: 28px;
+                height: 2rem;
+                font-size: 11px;
+                border-radius: 0.6rem;
+            }
+
+            #custom-count-badge {
+                height: 2rem;
+                padding-left: 0.45rem;
+                padding-right: 0.45rem;
+                font-size: 11px;
+                border-radius: 0.6rem;
+            }
+
+            #btn-roll {
+                padding-top: 0.75rem;
+                padding-bottom: 0.75rem;
+                padding-left: 0.65rem;
+                padding-right: 0.65rem;
+                font-size: 0.9rem;
+                border-radius: 1rem;
+                letter-spacing: 0.05em;
+            }
+
+            #btn-roll svg {
+                width: 1.25rem;
+                height: 1.25rem;
+                shrink: 0;
+            }
+        }
+    </style>
+</head>
+<body class="text-white antialiased">
+
+    <!-- 3D 渲染畫布容器（點擊或輕觸畫面任意處皆可擲骰） -->
+    <div id="canvas-container" title="點擊畫面擲骰"></div>
+
+    <!-- 自適應 HUD 介面層（直立與橫放自動切換排版） -->
+    <div id="hud-layer">
+        <!-- 頂部資訊與狀態列 -->
+        <header class="hud-top-bar">
+            <!-- 左側：最近 5 次總點數歷史紀錄 -->
+            <div class="pointer-events-auto flex flex-col gap-1.5">
+                <div class="glass-panel rounded-2xl px-3 py-1.5 flex items-center gap-2 shadow-lg">
+                    <span class="text-[11px] font-bold text-gray-400 tracking-wider shrink-0">歷史</span>
+                    <div id="history-list" class="flex items-center gap-1.5 text-xs font-extrabold text-amber-300">
+                        <span class="text-gray-400 font-normal">尚無紀錄</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右側：桌面背景切換與音效開關 -->
+            <div class="pointer-events-auto flex items-center gap-2 shrink-0">
+                <!-- 桌面材質切換按鈕 -->
+                <button id="btn-table" type="button" class="glass-panel btn-press rounded-2xl px-3 py-2 text-xs font-bold flex items-center gap-1.5 shadow-lg text-gray-100 hover:bg-gray-800/80" aria-label="切換桌面">
+                    <span id="table-dot" class="w-3 h-3 rounded-full bg-emerald-600 border border-white/40"></span>
+                    <span id="table-label">綠絨桌</span>
+                </button>
+
+                <!-- 音效開關按鈕 -->
+                <button id="btn-sound" type="button" class="glass-panel btn-press rounded-2xl p-2.5 shadow-lg text-gray-100 hover:bg-gray-800/80" aria-label="切換音效">
+                    <!-- 音效開啟圖示 -->
+                    <svg id="icon-sound-on" class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>
+                    </svg>
+                    <!-- 靜音圖示 -->
+                    <svg id="icon-sound-off" class="w-4 h-4 text-rose-400 hidden" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/>
+                    </svg>
+                </button>
+            </div>
+        </header>
+
+        <!-- 純淨總點數結果顯示面板（直立在頂部中央；橫放自動貼齊左上角不擋中央骰子） -->
+        <div id="result-banner" class="hud-result-wrapper">
+            <div id="result-card" class="glass-panel rounded-3xl px-7 py-2.5 shadow-2xl border border-white/15 flex flex-col items-center min-w-[190px]">
+                <div class="score-row flex items-baseline gap-2.5">
+                    <span class="text-xs font-bold uppercase tracking-widest text-gray-300">總點數</span>
+                    <span id="total-score" class="text-4xl sm:text-5xl font-black bg-gradient-to-br from-white via-amber-100 to-amber-400 bg-clip-text text-transparent drop-shadow">
+                        -
+                    </span>
+                </div>
+                <div id="status-hint" class="mt-0.5 text-[11px] font-medium text-gray-300 tracking-wide">
+                    點擊畫面或按鈕擲骰
+                </div>
+            </div>
+        </div>
+
+        <!-- 操作控制區（直立在底部疊加；橫放自動分為左右雙側邊欄） -->
+        <footer class="hud-controls-wrapper">
+            <!-- 左組（橫放時靠左下）：多面骰種類 + 材質風格 -->
+            <div class="hud-left-controls no-scrollbar">
+                <!-- 1. 多面骰種類選擇器 (D4 / D6 / D8 / D10 / D12 / D20) -->
+                <div class="panel-box glass-panel rounded-2xl p-2 shadow-xl">
+                    <div class="panel-header flex items-center justify-between px-1.5 mb-1">
+                        <span class="text-[11px] font-bold text-gray-300 tracking-wider">骰子種類</span>
+                        <span id="current-dice-type-desc" class="text-[11px] font-extrabold text-amber-300 truncate max-w-[135px] text-right">D6 · 經典六面骰</span>
+                    </div>
+                    <div id="dice-type-selector" class="grid grid-cols-6 gap-1.5">
+                        <!-- 由 JavaScript 動態生成 D4 ~ D20 按鈕 -->
+                    </div>
+                </div>
+
+                <!-- 2. 骰子材質與風格選擇器 -->
+                <div class="panel-box glass-panel rounded-2xl p-2 shadow-xl">
+                    <div class="panel-header flex items-center justify-between px-1.5 mb-1">
+                        <span class="text-[11px] font-bold text-gray-300 tracking-wider">材質風格</span>
+                        <span id="current-style-name" class="text-[11px] font-extrabold text-amber-300 truncate max-w-[120px] text-right">經典象牙白</span>
+                    </div>
+                    <div id="style-selector" class="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 px-0.5">
+                        <!-- 由 JavaScript 動態生成 6 種風格按鈕 -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右組（橫放時靠右下）：數量增減 + 擲骰大按鈕 -->
+            <div class="hud-right-controls">
+                <!-- 3. 骰子數量控制列 -->
+                <div class="count-panel glass-panel rounded-2xl p-1.5 shadow-xl flex items-center justify-between gap-2">
+                    <button id="btn-minus" type="button" class="btn-press w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 active:bg-white/25 flex items-center justify-center text-2xl font-black text-white shrink-0" aria-label="減少骰子">
+                        −
+                    </button>
+
+                    <div class="flex-1 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar px-0.5">
+                        <button type="button" data-count="1" class="quick-count-btn btn-press flex-1 min-w-[36px] h-9 rounded-xl text-xs font-extrabold">1顆</button>
+                        <button type="button" data-count="2" class="quick-count-btn btn-press flex-1 min-w-[36px] h-9 rounded-xl text-xs font-extrabold">2顆</button>
+                        <button type="button" data-count="3" class="quick-count-btn btn-press flex-1 min-w-[36px] h-9 rounded-xl text-xs font-extrabold">3顆</button>
+                        <button type="button" data-count="5" class="quick-count-btn btn-press flex-1 min-w-[36px] h-9 rounded-xl text-xs font-extrabold">5顆</button>
+                        <button type="button" data-count="6" class="quick-count-btn btn-press flex-1 min-w-[36px] h-9 rounded-xl text-xs font-extrabold">6顆</button>
+                        <span id="custom-count-badge" class="hidden px-2.5 h-9 rounded-xl text-xs font-extrabold bg-amber-400 text-gray-950 items-center justify-center shrink-0"></span>
+                    </div>
+
+                    <button id="btn-plus" type="button" class="btn-press w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 active:bg-white/25 flex items-center justify-center text-2xl font-black text-white shrink-0" aria-label="增加骰子">
+                        +
+                    </button>
+                </div>
+
+                <!-- 4. 擲骰大按鈕 -->
+                <button id="btn-roll" type="button" class="btn-press w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:to-rose-400 text-white font-black text-base sm:text-lg tracking-widest shadow-[0_8px_25px_rgba(245,158,11,0.45)] border border-white/25 flex items-center justify-center gap-2">
+                    <svg class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                        <rect x="3" y="3" width="18" height="18" rx="4" ry="4"></rect>
+                        <circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"></circle>
+                        <circle cx="15.5" cy="8.5" r="1.2" fill="currentColor"></circle>
+                        <circle cx="12" cy="12" r="1.2" fill="currentColor"></circle>
+                        <circle cx="8.5" cy="15.5" r="1.2" fill="currentColor"></circle>
+                        <circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"></circle>
+                    </svg>
+                    <span id="roll-btn-text" class="truncate">擲出 2 顆 D6 骰子</span>
+                </button>
+            </div>
+        </footer>
+    </div>
+
+    <script>
+        /**
+         * ==========================================
+         * 0. 動態生成專屬 App 圖示與 PWA Manifest (支援直橫自由旋轉)
+         * ==========================================
+         */
+        function generateAppIconDataUrl(size) {
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+
+            const bgGrad = ctx.createLinearGradient(0, 0, size, size);
+            bgGrad.addColorStop(0, '#10b981');
+            bgGrad.addColorStop(0.45, '#065f46');
+            bgGrad.addColorStop(1, '#022c22');
+
+            const cornerRadius = size * 0.22;
+            ctx.beginPath();
+            ctx.moveTo(cornerRadius, 0);
+            ctx.lineTo(size - cornerRadius, 0);
+            ctx.quadraticCurveTo(size, 0, size, cornerRadius);
+            ctx.lineTo(size, size - cornerRadius);
+            ctx.quadraticCurveTo(size, size, size - cornerRadius, size);
+            ctx.lineTo(cornerRadius, size);
+            ctx.quadraticCurveTo(0, size, 0, size - cornerRadius);
+            ctx.lineTo(0, cornerRadius);
+            ctx.quadraticCurveTo(0, 0, cornerRadius, 0);
+            ctx.closePath();
+            ctx.fillStyle = bgGrad;
+            ctx.fill();
+
+            ctx.lineWidth = size * 0.022;
+            ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+            ctx.stroke();
+
+            const cx = size * 0.5;
+            const cy = size * 0.52;
+            const r = size * 0.31;
+            const cos30 = Math.cos(Math.PI / 6);
+            const sin30 = Math.sin(Math.PI / 6);
+
+            const pCenter = { x: cx, y: cy };
+            const pTop = { x: cx, y: cy - r };
+            const pTopRight = { x: cx + r * cos30, y: cy - r * sin30 };
+            const pBotRight = { x: cx + r * cos30, y: cy + r * sin30 };
+            const pBot = { x: cx, y: cy + r };
+            const pBotLeft = { x: cx - r * cos30, y: cy + r * sin30 };
+            const pTopLeft = { x: cx - r * cos30, y: cy - r * sin30 };
+
+            ctx.save();
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+            ctx.beginPath();
+            ctx.ellipse(cx, cy + r * 0.96, r * 0.78, r * 0.24, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            ctx.beginPath();
+            ctx.moveTo(pCenter.x, pCenter.y);
+            ctx.lineTo(pTopLeft.x, pTopLeft.y);
+            ctx.lineTo(pTop.x, pTop.y);
+            ctx.lineTo(pTopRight.x, pTopRight.y);
+            ctx.closePath();
+            ctx.fillStyle = '#fffdf7';
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.moveTo(pCenter.x, pCenter.y);
+            ctx.lineTo(pBot.x, pBot.y);
+            ctx.lineTo(pBotLeft.x, pBotLeft.y);
+            ctx.lineTo(pTopLeft.x, pTopLeft.y);
+            ctx.closePath();
+            ctx.fillStyle = '#e7e0ce';
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.moveTo(pCenter.x, pCenter.y);
+            ctx.lineTo(pTopRight.x, pTopRight.y);
+            ctx.lineTo(pBotRight.x, pBotRight.y);
+            ctx.lineTo(pBot.x, pBot.y);
+            ctx.closePath();
+            ctx.fillStyle = '#cfc4aa';
+            ctx.fill();
+
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = size * 0.016;
+            ctx.strokeStyle = '#f59e0b';
+            ctx.beginPath();
+            ctx.moveTo(pTop.x, pTop.y);
+            ctx.lineTo(pTopRight.x, pTopRight.y);
+            ctx.lineTo(pBotRight.x, pBotRight.y);
+            ctx.lineTo(pBot.x, pBot.y);
+            ctx.lineTo(pBotLeft.x, pBotLeft.y);
+            ctx.lineTo(pTopLeft.x, pTopLeft.y);
+            ctx.closePath();
+            ctx.moveTo(pTopLeft.x, pTopLeft.y);
+            ctx.lineTo(pCenter.x, pCenter.y);
+            ctx.lineTo(pTopRight.x, pTopRight.y);
+            ctx.moveTo(pCenter.x, pCenter.y);
+            ctx.lineTo(pBot.x, pBot.y);
+            ctx.stroke();
+
+            function drawFacePip(p00, p10, p11, p01, u, v, radius, color) {
+                const px = (1 - u) * (1 - v) * p00.x + u * (1 - v) * p10.x + u * v * p11.x + (1 - u) * v * p01.x;
+                const py = (1 - u) * (1 - v) * p00.y + u * (1 - v) * p10.y + u * v * p11.y + (1 - u) * v * p01.y;
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.arc(px, py, radius, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            drawFacePip(pTopLeft, pTop, pTopRight, pCenter, 0.5, 0.5, size * 0.044, '#dc2626');
+            drawFacePip(pTopLeft, pCenter, pBot, pBotLeft, 0.3, 0.3, size * 0.032, '#1e293b');
+            drawFacePip(pTopLeft, pCenter, pBot, pBotLeft, 0.7, 0.7, size * 0.032, '#1e293b');
+            drawFacePip(pCenter, pTopRight, pBotRight, pBot, 0.28, 0.28, size * 0.030, '#1e293b');
+            drawFacePip(pCenter, pTopRight, pBotRight, pBot, 0.50, 0.50, size * 0.030, '#1e293b');
+            drawFacePip(pCenter, pTopRight, pBotRight, pBot, 0.72, 0.72, size * 0.030, '#1e293b');
+
+            return canvas.toDataURL('image/png');
+        }
+
+        function setupPWA() {
+            try {
+                const icon192 = generateAppIconDataUrl(192);
+                const icon512 = generateAppIconDataUrl(512);
+
+                const faviconEl = document.getElementById('app-favicon');
+                const appleTouchEl = document.getElementById('apple-touch-icon');
+                const manifestEl = document.getElementById('app-manifest');
+
+                if (faviconEl) faviconEl.href = icon192;
+                if (appleTouchEl) appleTouchEl.href = icon512;
+
+                const manifestData = {
+                    name: '3D 桌遊立體擲骰器',
+                    short_name: '3D桌遊骰子',
+                    description: '支援手機與平板直立／橫放、D4~D20 多面骰與擬真物理彈跳的 3D 桌遊擲骰應用程式',
+                    start_url: window.location.href,
+                    scope: './',
+                    display: 'standalone',
+                    orientation: 'any',
+                    background_color: '#0c3b28',
+                    theme_color: '#0c3b28',
+                    icons: [
+                        { src: icon192, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+                        { src: icon512, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
+                    ]
+                };
+
+                const manifestBlob = new Blob([JSON.stringify(manifestData)], { type: 'application/manifest+json' });
+                if (manifestEl) {
+                    manifestEl.href = URL.createObjectURL(manifestBlob);
+                }
+
+                if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost')) {
+                    const swCode = `
+                        const CACHE_NAME = 'dice-roller-3d-v3';
+                        self.addEventListener('install', (e) => { self.skipWaiting(); });
+                        self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
+                        self.addEventListener('fetch', (e) => {
+                            if (e.request.method !== 'GET') return;
+                            e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+                        });
+                    `;
+                    const swBlob = new Blob([swCode], { type: 'application/javascript' });
+                    navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
+                }
+            } catch (e) {}
+        }
+
+        setupPWA();
+
+        /**
+         * ==========================================
+         * 1. 核心常數、多面骰定義與應用程式狀態
+         * ==========================================
+         */
+        const MAX_DICE = 10;
+        const MIN_DICE = 1;
+        const DICE_SIZE = 1.15;
+        const GRAVITY = -34.0;          // 真實重力加速度
+        const BOUNCE_RESTITUTION = 0.48; // 桌面彈性恢復係數
+        const TABLE_FRICTION = 0.86;     // 地面滑動摩擦衰減
+        const ANGULAR_DAMPING = 0.965;   // 空中旋轉阻尼
+        const BOUNCE_SOUND_COOLDOWN = 0.055; // 碰撞音效防連發冷卻 (秒)
+
+        const DICE_TYPES = [
+            { id: 'D4',  sides: 4,  label: 'D4',  title: 'D4 · 正四面體',     restY: 0.28,  collisionRadius: 0.62, readMode: 'bottom' },
+            { id: 'D6',  sides: 6,  label: 'D6',  title: 'D6 · 經典六面骰',   restY: 0.575, collisionRadius: 0.72 },
+            { id: 'D8',  sides: 8,  label: 'D8',  title: 'D8 · 正八面體',     restY: 0.52,  collisionRadius: 0.68 },
+            { id: 'D10', sides: 10, label: 'D10', title: 'D10 · 十角偏方面體', restY: 0.54,  collisionRadius: 0.68 },
+            { id: 'D12', sides: 12, label: 'D12', title: 'D12 · 正十二面體',   restY: 0.56,  collisionRadius: 0.72 },
+            { id: 'D20', sides: 20, label: 'D20', title: 'D20 · 正二十面體',   restY: 0.58,  collisionRadius: 0.72 }
+        ];
+
+        const state = {
+            diceType: 'D6',
+            diceCount: 2,
+            currentStyleId: 'ivory',
+            currentTableIndex: 0,
+            isRolling: false,
+            soundEnabled: true,
+            history: []
+        };
+
+        const DICE_STYLES = [
+            {
+                id: 'ivory',
+                name: '經典象牙白',
+                previewBg: 'linear-gradient(135deg, #fdfbf7, #e5dec9)',
+                previewDot: '#dc2626',
+                baseColor: '#f7f3e8',
+                pipColor: '#1e293b',
+                redPipNumbers: [1, 4],
+                edgeColor: '#cbd5e1',
+                edgeOpacity: 0.55,
+                roughness: 0.22,
+                metalness: 0.05,
+                transparent: false,
+                opacity: 1.0,
+                emissive: '#000000',
+                emissiveIntensity: 0,
+                borderColor: null,
+                woodGrain: false
+            },
+            {
+                id: 'obsidian',
+                name: '暗夜黑曜石',
+                previewBg: 'linear-gradient(135deg, #27272a, #09090b)',
+                previewDot: '#fbbf24',
+                baseColor: '#18181b',
+                pipColor: '#fbbf24',
+                redPipNumbers: [],
+                edgeColor: '#f59e0b',
+                edgeOpacity: 0.75,
+                roughness: 0.35,
+                metalness: 0.65,
+                transparent: false,
+                opacity: 1.0,
+                emissive: '#78350f',
+                emissiveIntensity: 0.15,
+                borderColor: '#b45309',
+                woodGrain: false
+            },
+            {
+                id: 'ruby',
+                name: '紅寶石半透明',
+                previewBg: 'linear-gradient(135deg, #f43f5e, #881337)',
+                previewDot: '#ffffff',
+                baseColor: '#be123c',
+                pipColor: '#ffffff',
+                redPipNumbers: [],
+                edgeColor: '#fecdd3',
+                edgeOpacity: 0.72,
+                roughness: 0.08,
+                metalness: 0.1,
+                transparent: true,
+                opacity: 0.86,
+                emissive: '#881337',
+                emissiveIntensity: 0.25,
+                borderColor: '#fda4af',
+                woodGrain: false
+            },
+            {
+                id: 'jade',
+                name: '翡翠玉石',
+                previewBg: 'linear-gradient(135deg, #34d399, #065f46)',
+                previewDot: '#fef3c7',
+                baseColor: '#059669',
+                pipColor: '#fef3c7',
+                redPipNumbers: [],
+                edgeColor: '#a7f3d0',
+                edgeOpacity: 0.72,
+                roughness: 0.14,
+                metalness: 0.08,
+                transparent: true,
+                opacity: 0.90,
+                emissive: '#064e3b',
+                emissiveIntensity: 0.2,
+                borderColor: '#6ee7b7',
+                woodGrain: false
+            },
+            {
+                id: 'cyber',
+                name: '賽博霓虹',
+                previewBg: 'linear-gradient(135deg, #312e81, #0f172a)',
+                previewDot: '#22d3ee',
+                baseColor: '#1e1b4b',
+                pipColor: '#22d3ee',
+                redPipNumbers: [1, 6, 10, 12, 20],
+                specialRedColor: '#f472b6',
+                edgeColor: '#22d3ee',
+                edgeOpacity: 0.9,
+                roughness: 0.25,
+                metalness: 0.4,
+                transparent: false,
+                opacity: 1.0,
+                emissive: '#06b6d4',
+                emissiveIntensity: 0.45,
+                borderColor: '#22d3ee',
+                woodGrain: false
+            },
+            {
+                id: 'wood',
+                name: '原木復古',
+                previewBg: 'linear-gradient(135deg, #b45309, #78350f)',
+                previewDot: '#291509',
+                baseColor: '#a16207',
+                pipColor: '#271306',
+                redPipNumbers: [],
+                edgeColor: '#451a03',
+                edgeOpacity: 0.65,
+                roughness: 0.68,
+                metalness: 0.02,
+                transparent: false,
+                opacity: 1.0,
+                emissive: '#000000',
+                emissiveIntensity: 0,
+                borderColor: '#451a03',
+                woodGrain: true
+            }
+        ];
+
+        const TABLE_THEMES = [
+            {
+                name: '綠絨桌',
+                dotClass: 'bg-emerald-600',
+                bgColor: '#0c3b28',
+                fogColor: '#072418',
+                gridColor: '#145338'
+            },
+            {
+                name: '胡桃深木',
+                dotClass: 'bg-amber-800',
+                bgColor: '#2c1810',
+                fogColor: '#1a0e09',
+                gridColor: '#422518'
+            },
+            {
+                name: '極簡暗灰',
+                dotClass: 'bg-slate-600',
+                bgColor: '#1e293b',
+                fogColor: '#0f172a',
+                gridColor: '#334155'
+            }
+        ];
+
+        /**
+         * ==========================================
+         * 2. Web Audio API 合成音效引擎
+         * ==========================================
+         */
+        class SoundEngine {
+            constructor() {
+                this.ctx = null;
+            }
+
+            init() {
+                try {
+                    if (!this.ctx) {
+                        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                        if (AudioCtx) {
+                            this.ctx = new AudioCtx();
+                        }
+                    }
+                    if (this.ctx && this.ctx.state === 'suspended') {
+                        this.ctx.resume();
+                    }
+                } catch (e) {}
+            }
+
+            playBounce(intensity = 1.0) {
+                if (!state.soundEnabled) return;
+                this.init();
+                if (!this.ctx) return;
+
+                try {
+                    const now = this.ctx.currentTime;
+                    const vol = Math.min(Math.max(intensity, 0.08), 1.0) * 0.42;
+
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+
+                    osc.type = 'triangle';
+                    const baseFreq = 280 + Math.random() * 150;
+                    osc.frequency.setValueAtTime(baseFreq, now);
+                    osc.frequency.exponentialRampToValueAtTime(68, now + 0.045);
+
+                    gain.gain.setValueAtTime(vol, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+
+                    osc.start(now);
+                    osc.stop(now + 0.055);
+                } catch (e) {}
+            }
+
+            playThrow() {
+                if (!state.soundEnabled) return;
+                this.init();
+                for (let i = 0; i < 3; i++) {
+                    setTimeout(() => {
+                        this.playBounce(0.4 + Math.random() * 0.35);
+                    }, i * 35);
+                }
+            }
+
+            playComplete() {
+                if (!state.soundEnabled) return;
+                this.init();
+                if (!this.ctx) return;
+
+                try {
+                    const now = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(587.33, now);
+                    osc.frequency.setValueAtTime(880, now + 0.06);
+
+                    gain.gain.setValueAtTime(0.12, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+
+                    osc.start(now);
+                    osc.stop(now + 0.24);
+                } catch (e) {}
+            }
+        }
+
+        const soundEngine = new SoundEngine();
+
+        /**
+         * ==========================================
+         * 3. Three.js 3D 多面體幾何與高解析度材質引擎
+         * ==========================================
+         */
+        let scene, camera, renderer, tableMesh, gridHelper, dirLight, clock;
+        let diceObjects = [];
+
+        const geometryCache = new Map();
+        const edgeGeometryCache = new Map();
+        const faceNormalsCache = new Map();
+        const materialCache = new Map();
+        const edgeMaterialCache = new Map();
+
+        function getDiceTypeSpec(typeId) {
+            return DICE_TYPES.find(t => t.id === typeId) || DICE_TYPES[1];
+        }
+
+        // 檢測當前視窗方向與裝置類型（手機橫放 / 平板 / 直立）
+        function getViewportProfile() {
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            const aspect = w / Math.max(h, 1);
+            const isLandscape = w > h;
+            const isCompactLandscape = isLandscape && h <= 600;
+            const isTablet = Math.min(w, h) >= 600;
+            return { w, h, aspect, isLandscape, isCompactLandscape, isTablet };
+        }
+
+        // ------------------------------------------
+        // 3.1 D6 圓角立方體幾何體
+        // ------------------------------------------
+        function buildD6Geometry() {
+            const width = DICE_SIZE, height = DICE_SIZE, depth = DICE_SIZE;
+            const radius = 0.16, smoothness = 4;
+            const shape = new THREE.Shape();
+            const eps = 0.00001;
+            const r = radius - eps;
+            const w = width - radius * 2;
+            const h = height - radius * 2;
+
+            shape.absarc(eps, eps, eps, -Math.PI / 2, -Math.PI, true);
+            shape.absarc(eps, h, eps, Math.PI, Math.PI / 2, true);
+            shape.absarc(w, h, eps, Math.PI / 2, 0, true);
+            shape.absarc(w, eps, eps, 0, -Math.PI / 2, true);
+
+            const geometry = new THREE.ExtrudeGeometry(shape, {
+                depth: depth - radius * 2,
+                bevelEnabled: true,
+                bevelSegments: smoothness * 2,
+                steps: 1,
+                bevelSize: r,
+                bevelThickness: radius,
+                curveSegments: smoothness
+            });
+
+            geometry.center();
+
+            const pos = geometry.attributes.position;
+            const norm = geometry.attributes.normal;
+            const uv = geometry.attributes.uv;
+
+            for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i);
+                const y = pos.getY(i);
+                const z = pos.getZ(i);
+                const nx = Math.abs(norm.getX(i));
+                const ny = Math.abs(norm.getY(i));
+                const nz = Math.abs(norm.getZ(i));
+
+                let u = 0, v = 0;
+                if (nx >= ny && nx >= nz) {
+                    u = (norm.getX(i) > 0 ? -z : z) / depth + 0.5;
+                    v = y / height + 0.5;
+                } else if (ny >= nx && ny >= nz) {
+                    u = x / width + 0.5;
+                    v = (norm.getY(i) > 0 ? -z : z) / depth + 0.5;
+                } else {
+                    u = (norm.getZ(i) > 0 ? x : -x) / width + 0.5;
+                    v = y / height + 0.5;
+                }
+                uv.setXY(i, u, v);
+            }
+
+            geometry.clearGroups();
+            const triCount = pos.count / 3;
+            for (let t = 0; t < triCount; t++) {
+                const i = t * 3;
+                const nx = norm.getX(i) + norm.getX(i + 1) + norm.getX(i + 2);
+                const ny = norm.getY(i) + norm.getY(i + 1) + norm.getY(i + 2);
+                const nz = norm.getZ(i) + norm.getZ(i + 1) + norm.getZ(i + 2);
+                const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+
+                let matIndex = 0;
+                if (ay >= ax && ay >= az) {
+                    matIndex = ny > 0 ? 0 : 5;
+                } else if (az >= ax && az >= ay) {
+                    matIndex = nz > 0 ? 1 : 4;
+                } else {
+                    matIndex = nx > 0 ? 2 : 3;
+                }
+                geometry.addGroup(i, 3, matIndex);
+            }
+
+            geometry.computeVertexNormals();
+
+            const normals = [
+                new THREE.Vector3(0, 1, 0),
+                new THREE.Vector3(0, 0, 1),
+                new THREE.Vector3(1, 0, 0),
+                new THREE.Vector3(-1, 0, 0),
+                new THREE.Vector3(0, 0, -1),
+                new THREE.Vector3(0, -1, 0)
+            ];
+
+            return { geometry, normals };
+        }
+
+        // ------------------------------------------
+        // 3.2 D10 十角偏方面體幾何建構
+        // ------------------------------------------
+        function buildD10Geometry() {
+            const R = 0.72;
+            const H = 0.78;
+            const hRing = 0.145;
+
+            const topPole = new THREE.Vector3(0, H, 0);
+            const botPole = new THREE.Vector3(0, -H, 0);
+
+            const upperRing = [];
+            const lowerRing = [];
+            for (let k = 0; k < 5; k++) {
+                const aUpper = (k * 2 * Math.PI) / 5;
+                upperRing.push(new THREE.Vector3(R * Math.cos(aUpper), hRing, R * Math.sin(aUpper)));
+
+                const aLower = ((k + 0.5) * 2 * Math.PI) / 5;
+                lowerRing.push(new THREE.Vector3(R * Math.cos(aLower), -hRing, R * Math.sin(aLower)));
+            }
+
+            const positions = [];
+            const uvs = [];
+            const normals = [];
+            const geom = new THREE.BufferGeometry();
+
+            const cleanKites = [];
+            for (let k = 0; k < 5; k++) {
+                const nextK = (k + 1) % 5;
+                cleanKites.push({
+                    tip: topPole,
+                    left: upperRing[nextK],
+                    bottom: lowerRing[k],
+                    right: upperRing[k]
+                });
+            }
+            for (let k = 0; k < 5; k++) {
+                const targetK = (k + 2) % 5;
+                const targetPrev = (targetK + 4) % 5;
+                cleanKites.push({
+                    tip: botPole,
+                    left: lowerRing[targetPrev],
+                    bottom: upperRing[targetK],
+                    right: lowerRing[targetK]
+                });
+            }
+
+            cleanKites.forEach((kite, faceIdx) => {
+                const center = new THREE.Vector3()
+                    .add(kite.tip)
+                    .add(kite.left)
+                    .add(kite.bottom)
+                    .add(kite.right)
+                    .multiplyScalar(0.25);
+
+                const e1 = new THREE.Vector3().subVectors(kite.left, kite.tip);
+                const e2 = new THREE.Vector3().subVectors(kite.right, kite.tip);
+                const n = new THREE.Vector3().crossVectors(e1, e2).normalize();
+                if (n.dot(center) < 0) {
+                    n.negate();
+                }
+                normals.push(n.clone());
+
+                const upAxis = new THREE.Vector3().subVectors(kite.tip, kite.bottom).normalize();
+                const rightAxis = new THREE.Vector3().crossVectors(upAxis, n).normalize();
+
+                const tri1 = [kite.tip, kite.left, kite.bottom];
+                const tri2 = [kite.tip, kite.bottom, kite.right];
+
+                const testCross = new THREE.Vector3()
+                    .subVectors(tri1[1], tri1[0])
+                    .cross(new THREE.Vector3().subVectors(tri1[2], tri1[0]));
+                const flipWinding = testCross.dot(n) < 0;
+
+                const startVertex = positions.length / 3;
+                [tri1, tri2].forEach(tri => {
+                    const ordered = flipWinding ? [tri[0], tri[2], tri[1]] : tri;
+                    ordered.forEach(v => {
+                        positions.push(v.x, v.y, v.z);
+                        const rel = new THREE.Vector3().subVectors(v, center);
+                        const u = 0.5 + rel.dot(rightAxis) * 0.72;
+                        const vv = 0.5 + rel.dot(upAxis) * 0.62;
+                        uvs.push(u, vv);
+                    });
+                });
+
+                geom.addGroup(startVertex, 6, faceIdx);
+            });
+
+            geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+            geom.computeVertexNormals();
+
+            return { geometry: geom, normals };
+        }
+
+        // ------------------------------------------
+        // 3.2b D4 正四面體（獨立處理）
+        //   每面印 3 個數字，各自靠向一條邊、字底朝邊。
+        //   面 F 靠近「與面 G 共用的邊」處印 G 的數字，
+        //   因此落地後三個可見面「底邊」的數字都等於貼地那面的數字 = 擲骰結果。
+        // ------------------------------------------
+        const D4_RADIUS = 0.84;              // 外接球半徑；平放時中心高度 = R/3 = 0.28
+        const D4_TEX_SIZE = 512;
+        const D4_TRI_SIDE = 470;             // 貼圖中正三角形邊長 (px)
+        const D4_TEX_CORNERS = (() => {
+            const h = D4_TRI_SIDE * Math.sqrt(3) / 2;
+            const cx = D4_TEX_SIZE / 2;
+            const cy = D4_TEX_SIZE / 2 + h / 6;   // 讓三角形重心落在貼圖中心
+            const gy = cy;                         // 重心 y
+            const top = gy - (2 / 3) * h;
+            const bottom = gy + h / 3;
+            return [
+                [cx, top],                         // corner 0
+                [cx - D4_TRI_SIDE / 2, bottom],    // corner 1
+                [cx + D4_TRI_SIDE / 2, bottom]     // corner 2
+            ];
+        })();
+        let d4CornerLabels = null;           // d4CornerLabels[faceIndex][corner] = 該角對邊要印的數字
+
+        function buildD4Geometry() {
+            const base = new THREE.TetrahedronGeometry(D4_RADIUS, 0);
+            const src = base.index ? base.toNonIndexed() : base;
+            const pos = src.attributes.position;
+            const faceCount = pos.count / 3;
+
+            const faces = [];
+            for (let f = 0; f < faceCount; f++) {
+                const v = [0, 1, 2].map(k => new THREE.Vector3().fromBufferAttribute(pos, f * 3 + k));
+                const n = new THREE.Vector3().subVectors(v[1], v[0])
+                    .cross(new THREE.Vector3().subVectors(v[2], v[0])).normalize();
+                const c = new THREE.Vector3().add(v[0]).add(v[1]).add(v[2]).divideScalar(3);
+                if (n.dot(c) < 0) { const t = v[1]; v[1] = v[2]; v[2] = t; n.negate(); }
+                faces.push({ verts: v, normal: n });
+            }
+
+            // 某頂點的「對面」= 不包含該頂點的那一面
+            const containsVertex = (face, p) => face.verts.some(q => q.distanceToSquared(p) < 1e-8);
+            d4CornerLabels = faces.map(face => face.verts.map(p => {
+                const opposite = faces.findIndex(other => !containsVertex(other, p));
+                return opposite + 1;
+            }));
+
+            const positions = [];
+            const uvs = [];
+            const normals = [];
+            const geo = new THREE.BufferGeometry();
+            faces.forEach((face, f) => {
+                face.verts.forEach((p, k) => {
+                    positions.push(p.x, p.y, p.z);
+                    uvs.push(D4_TEX_CORNERS[k][0] / D4_TEX_SIZE, 1 - D4_TEX_CORNERS[k][1] / D4_TEX_SIZE);
+                });
+                normals.push(face.normal.clone());
+                geo.addGroup(f * 3, 3, f);
+            });
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+            geo.computeVertexNormals();
+            return { geometry: geo, normals };
+        }
+
+        function createD4FaceTexture(faceIndex, style) {
+            const size = D4_TEX_SIZE;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = style.baseColor;
+            ctx.fillRect(0, 0, size, size);
+
+            if (style.woodGrain) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(45, 22, 6, 0.18)';
+                ctx.lineWidth = 4;
+                for (let y = 0; y < size; y += 14) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, y);
+                    for (let x = 0; x <= size; x += 32) {
+                        ctx.lineTo(x, y + Math.sin(x * 0.015 + y * 0.04) * 6);
+                    }
+                    ctx.stroke();
+                }
+                ctx.restore();
+            }
+
+            const corners = D4_TEX_CORNERS;
+            const gx = (corners[0][0] + corners[1][0] + corners[2][0]) / 3;
+            const gy = (corners[0][1] + corners[1][1] + corners[2][1]) / 3;
+            const labels = d4CornerLabels[faceIndex];
+            const fontSize = 104;
+
+            ctx.font = `900 ${fontSize}px 'Inter', sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            for (let k = 0; k < 3; k++) {
+                const num = labels[k];
+                let inkColor = style.pipColor;
+                if (style.redPipNumbers && style.redPipNumbers.includes(num)) {
+                    inkColor = style.specialRedColor || '#dc2626';
+                }
+
+                // 對邊中點 → 數字靠向該邊，字頭朝向角 k（字底朝邊）
+                const a = corners[(k + 1) % 3];
+                const b = corners[(k + 2) % 3];
+                const mx = (a[0] + b[0]) / 2;
+                const my = (a[1] + b[1]) / 2;
+                const px = gx + (mx - gx) * 0.56;
+                const py = gy + (my - gy) * 0.56;
+                const ux = corners[k][0] - mx;
+                const uy = corners[k][1] - my;
+                const angle = Math.atan2(ux, -uy);
+
+                ctx.save();
+                ctx.translate(px, py);
+                ctx.rotate(angle);
+                if (style.id === 'cyber') {
+                    ctx.shadowColor = inkColor;
+                    ctx.shadowBlur = 22;
+                } else {
+                    ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+                    ctx.shadowBlur = 6;
+                    ctx.shadowOffsetY = 3;
+                }
+                ctx.fillStyle = inkColor;
+                ctx.fillText(String(num), 0, fontSize * 0.04);
+                ctx.restore();
+            }
+
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.anisotropy = 4;
+            return texture;
+        }
+
+        // ------------------------------------------
+        // 3.3 通用柏拉圖多面體建構器 (D8 / D12 / D20)
+        // ------------------------------------------
+        function buildPolyhedronGeometry(typeId) {
+            let baseGeo;
+            let uvScale = 0.65;
+            let verticalBias = 0.0;
+
+            switch (typeId) {
+                case 'D8':
+                    baseGeo = new THREE.OctahedronGeometry(0.80, 0);
+                    uvScale = 0.54;
+                    break;
+                case 'D12':
+                    baseGeo = new THREE.DodecahedronGeometry(0.75, 0);
+                    uvScale = 0.72;
+                    break;
+                case 'D20':
+                default:
+                    baseGeo = new THREE.IcosahedronGeometry(0.76, 0);
+                    uvScale = 0.78;
+                    break;
+            }
+
+            const nonIndexed = baseGeo.index ? baseGeo.toNonIndexed() : baseGeo;
+            const posAttr = nonIndexed.attributes.position;
+            const triCount = posAttr.count / 3;
+
+            const faceGroups = [];
+            for (let t = 0; t < triCount; t++) {
+                const i0 = t * 3;
+                const v0 = new THREE.Vector3().fromBufferAttribute(posAttr, i0);
+                const v1 = new THREE.Vector3().fromBufferAttribute(posAttr, i0 + 1);
+                const v2 = new THREE.Vector3().fromBufferAttribute(posAttr, i0 + 2);
+
+                const e1 = new THREE.Vector3().subVectors(v1, v0);
+                const e2 = new THREE.Vector3().subVectors(v2, v0);
+                const n = new THREE.Vector3().crossVectors(e1, e2).normalize();
+
+                let matched = faceGroups.find(g => g.normal.dot(n) > 0.985);
+                if (!matched) {
+                    matched = {
+                        normal: n.clone(),
+                        triangles: [],
+                        vertices: []
+                    };
+                    faceGroups.push(matched);
+                }
+                matched.triangles.push([v0, v1, v2]);
+                matched.vertices.push(v0, v1, v2);
+            }
+
+            const finalPositions = [];
+            const finalUVs = [];
+            const normals = [];
+            const finalGeo = new THREE.BufferGeometry();
+
+            faceGroups.forEach((group, faceIdx) => {
+                const centroid = new THREE.Vector3();
+                group.vertices.forEach(v => centroid.add(v));
+                centroid.divideScalar(group.vertices.length);
+
+                const n = group.normal.clone().normalize();
+                if (n.dot(centroid) < 0) n.negate();
+                normals.push(n);
+
+                const worldRef = Math.abs(n.y) < 0.92 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, -1);
+                const tangentX = new THREE.Vector3().crossVectors(worldRef, n).normalize();
+                const tangentY = new THREE.Vector3().crossVectors(n, tangentX).normalize();
+
+                const startVertex = finalPositions.length / 3;
+                group.triangles.forEach(tri => {
+                    tri.forEach(v => {
+                        finalPositions.push(v.x, v.y, v.z);
+                        const rel = new THREE.Vector3().subVectors(v, centroid);
+                        const u = 0.5 + rel.dot(tangentX) * uvScale;
+                        const vv = 0.5 + rel.dot(tangentY) * uvScale + verticalBias;
+                        finalUVs.push(u, vv);
+                    });
+                });
+
+                finalGeo.addGroup(startVertex, group.triangles.length * 3, faceIdx);
+            });
+
+            finalGeo.setAttribute('position', new THREE.Float32BufferAttribute(finalPositions, 3));
+            finalGeo.setAttribute('uv', new THREE.Float32BufferAttribute(finalUVs, 2));
+            finalGeo.computeVertexNormals();
+
+            return { geometry: finalGeo, normals };
+        }
+
+        function getDiceGeometryBundle(typeId) {
+            if (!geometryCache.has(typeId)) {
+                let built;
+                if (typeId === 'D6') {
+                    built = buildD6Geometry();
+                } else if (typeId === 'D4') {
+                    built = buildD4Geometry();
+                } else if (typeId === 'D10') {
+                    built = buildD10Geometry();
+                } else {
+                    built = buildPolyhedronGeometry(typeId);
+                }
+                geometryCache.set(typeId, built.geometry);
+                faceNormalsCache.set(typeId, built.normals);
+
+                const thresholdAngle = typeId === 'D6' ? 28 : 15;
+                const edgesGeo = new THREE.EdgesGeometry(built.geometry, thresholdAngle);
+                edgeGeometryCache.set(typeId, edgesGeo);
+            }
+
+            return {
+                geometry: geometryCache.get(typeId),
+                edgesGeometry: edgeGeometryCache.get(typeId),
+                normals: faceNormalsCache.get(typeId)
+            };
+        }
+
+        // ------------------------------------------
+        // 3.4 高解析度點數 / 數字貼圖生成器
+        // ------------------------------------------
+        function createDiceFaceTexture(typeId, faceNumber, style) {
+            const size = 512;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = style.baseColor;
+            ctx.fillRect(0, 0, size, size);
+
+            if (style.woodGrain) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(45, 22, 6, 0.18)';
+                ctx.lineWidth = 4;
+                for (let y = 0; y < size; y += 14) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, y);
+                    for (let x = 0; x <= size; x += 32) {
+                        const offset = Math.sin(x * 0.015 + y * 0.04) * 6;
+                        ctx.lineTo(x, y + offset);
+                    }
+                    ctx.stroke();
+                }
+                ctx.restore();
+            }
+
+            if (style.borderColor && typeId === 'D6') {
+                ctx.save();
+                ctx.strokeStyle = style.borderColor;
+                ctx.lineWidth = 14;
+                ctx.globalAlpha = 0.55;
+                const pad = 34;
+                ctx.strokeRect(pad, pad, size - pad * 2, size - pad * 2);
+                ctx.restore();
+            }
+
+            let inkColor = style.pipColor;
+            if (style.redPipNumbers && style.redPipNumbers.includes(faceNumber)) {
+                inkColor = style.specialRedColor || '#dc2626';
+            }
+
+            const c = size / 2;
+
+            if (typeId === 'D6') {
+                const offset = size * 0.26;
+                const baseRadius = faceNumber === 1 ? size * 0.128 : size * 0.084;
+
+                const pipPositions = {
+                    1: [[c, c]],
+                    2: [[c - offset, c - offset], [c + offset, c + offset]],
+                    3: [[c - offset, c - offset], [c, c], [c + offset, c + offset]],
+                    4: [[c - offset, c - offset], [c + offset, c - offset], [c - offset, c + offset], [c + offset, c + offset]],
+                    5: [[c - offset, c - offset], [c + offset, c - offset], [c, c], [c - offset, c + offset], [c + offset, c + offset]],
+                    6: [[c - offset, c - offset], [c + offset, c - offset], [c - offset, c], [c + offset, c], [c - offset, c + offset], [c + offset, c + offset]]
+                };
+
+                const coords = pipPositions[faceNumber] || [];
+                coords.forEach(([px, py]) => {
+                    ctx.save();
+                    if (style.id === 'cyber') {
+                        ctx.shadowColor = inkColor;
+                        ctx.shadowBlur = 24;
+                    } else {
+                        ctx.shadowColor = 'rgba(0,0,0,0.32)';
+                        ctx.shadowBlur = 6;
+                        ctx.shadowOffsetY = 3;
+                    }
+
+                    ctx.fillStyle = inkColor;
+                    ctx.beginPath();
+                    ctx.arc(px, py, baseRadius, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.shadowColor = 'transparent';
+                    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+                    ctx.beginPath();
+                    ctx.arc(px - baseRadius * 0.25, py - baseRadius * 0.25, baseRadius * 0.3, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                });
+            } else {
+                ctx.save();
+                let fontSize = 152;
+                if (typeId === 'D4') fontSize = 136;
+                else if (typeId === 'D8') fontSize = 148;
+                else if (typeId === 'D10') fontSize = 136;
+                else if (typeId === 'D12') fontSize = 158;
+                else if (typeId === 'D20') fontSize = 140;
+
+                ctx.font = `900 ${fontSize}px 'Inter', sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+
+                if (style.id === 'cyber') {
+                    ctx.shadowColor = inkColor;
+                    ctx.shadowBlur = 26;
+                } else {
+                    ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+                    ctx.shadowBlur = 8;
+                    ctx.shadowOffsetY = 4;
+                }
+
+                ctx.fillStyle = inkColor;
+                const textStr = String(faceNumber);
+                const textY = c + fontSize * 0.04;
+                ctx.fillText(textStr, c, textY);
+
+                if (faceNumber === 6 || faceNumber === 9) {
+                    const barWidth = fontSize * 0.48;
+                    const barHeight = Math.max(9, fontSize * 0.075);
+                    const barY = textY + fontSize * 0.44;
+                    ctx.beginPath();
+                    ctx.roundRect
+                        ? ctx.roundRect(c - barWidth / 2, barY, barWidth, barHeight, 4)
+                        : ctx.rect(c - barWidth / 2, barY, barWidth, barHeight);
+                    ctx.fill();
+                }
+
+                ctx.restore();
+            }
+
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.anisotropy = 4;
+            return texture;
+        }
+
+        function getDiceMaterials(typeId, styleId) {
+            const cacheKey = `${typeId}_${styleId}`;
+            if (materialCache.has(cacheKey)) {
+                return materialCache.get(cacheKey);
+            }
+
+            const spec = getDiceTypeSpec(typeId);
+            const style = DICE_STYLES.find(s => s.id === styleId) || DICE_STYLES[0];
+            const materials = [];
+
+            if (typeId === 'D4') getDiceGeometryBundle('D4');   // 確保 D4 數字配置已建立
+            for (let faceNum = 1; faceNum <= spec.sides; faceNum++) {
+                const tex = typeId === 'D4'
+                    ? createD4FaceTexture(faceNum - 1, style)
+                    : createDiceFaceTexture(typeId, faceNum, style);
+                materials.push(new THREE.MeshStandardMaterial({
+                    map: tex,
+                    roughness: style.roughness,
+                    metalness: style.metalness,
+                    transparent: style.transparent,
+                    opacity: style.opacity,
+                    emissive: new THREE.Color(style.emissive),
+                    emissiveMap: style.id === 'cyber' ? tex : null,
+                    emissiveIntensity: style.emissiveIntensity
+                }));
+            }
+
+            materialCache.set(cacheKey, materials);
+            return materials;
+        }
+
+        function getEdgeLineMaterial(styleId) {
+            if (edgeMaterialCache.has(styleId)) {
+                return edgeMaterialCache.get(styleId);
+            }
+            const style = DICE_STYLES.find(s => s.id === styleId) || DICE_STYLES[0];
+            const lineMat = new THREE.LineBasicMaterial({
+                color: new THREE.Color(style.edgeColor),
+                transparent: true,
+                opacity: style.edgeOpacity
+            });
+            edgeMaterialCache.set(styleId, lineMat);
+            return lineMat;
+        }
+
+        // 依指定數值取得對應朝上四元數（僅用於新增骰子或切換種類時的初始靜止姿態）
+        function getTargetQuaternionForValue(typeId, value, yawAngle) {
+            const bundle = getDiceGeometryBundle(typeId);
+            const faceIndex = Math.min(Math.max(value - 1, 0), bundle.normals.length - 1);
+            const faceNormal = bundle.normals[faceIndex].clone().normalize();
+            const worldUp = new THREE.Vector3(0, 1, 0);
+            // D4：指定的數值那面貼地朝下；其他骰子：朝上
+            const restDir = getDiceTypeSpec(typeId).readMode === 'bottom'
+                ? new THREE.Vector3(0, -1, 0)
+                : worldUp;
+
+            const alignQuat = new THREE.Quaternion().setFromUnitVectors(faceNormal, restDir);
+            const yawQuat = new THREE.Quaternion().setFromAxisAngle(worldUp, yawAngle);
+            return yawQuat.multiply(alignQuat);
+        }
+
+        // 即時偵測骰子目前在世界座標中最接近朝正上方 (+Y) 的面索引與數值
+        function detectTopFaceInfo(typeId, quaternion) {
+            const bundle = getDiceGeometryBundle(typeId);
+            const normals = bundle.normals;
+            const worldUp = new THREE.Vector3(0, 1, 0);
+
+            let bestIndex = 0;
+            let maxDot = -Infinity;
+            const tempNormal = new THREE.Vector3();
+
+            for (let i = 0; i < normals.length; i++) {
+                tempNormal.copy(normals[i]).applyQuaternion(quaternion);
+                const dot = tempNormal.dot(worldUp);
+                if (dot > maxDot) {
+                    maxDot = dot;
+                    bestIndex = i;
+                }
+            }
+
+            const worldNormal = normals[bestIndex].clone().applyQuaternion(quaternion).normalize();
+            return {
+                faceIndex: bestIndex,
+                value: bestIndex + 1,
+                worldNormal,
+                alignment: maxDot
+            };
+        }
+
+        // 取得「讀數面」：一般骰子讀朝上面；D4 讀貼地（朝下）那一面。
+        // targetDir = 該面法向量最終要對齊的世界方向（用來把骰子放平）。
+        function detectRestFaceInfo(typeId, quaternion) {
+            const spec = getDiceTypeSpec(typeId);
+            if (spec.readMode !== 'bottom') {
+                const info = detectTopFaceInfo(typeId, quaternion);
+                info.targetDir = new THREE.Vector3(0, 1, 0);
+                return info;
+            }
+
+            const normals = getDiceGeometryBundle(typeId).normals;
+            const worldDown = new THREE.Vector3(0, -1, 0);
+            const tempNormal = new THREE.Vector3();
+            let bestIndex = 0;
+            let maxDot = -Infinity;
+            for (let i = 0; i < normals.length; i++) {
+                const dot = tempNormal.copy(normals[i]).applyQuaternion(quaternion).dot(worldDown);
+                if (dot > maxDot) {
+                    maxDot = dot;
+                    bestIndex = i;
+                }
+            }
+            return {
+                faceIndex: bestIndex,
+                value: bestIndex + 1,
+                worldNormal: normals[bestIndex].clone().applyQuaternion(quaternion).normalize(),
+                alignment: maxDot,
+                targetDir: worldDown
+            };
+        }
+
+        // 初始化 Three.js 場景
+        function initThreeJS() {
+            const container = document.getElementById('canvas-container');
+            clock = new THREE.Clock();
+
+            scene = new THREE.Scene();
+            const theme = TABLE_THEMES[state.currentTableIndex];
+            scene.background = new THREE.Color(theme.bgColor);
+            scene.fog = new THREE.FogExp2(theme.fogColor, 0.028);
+
+            const aspect = window.innerWidth / window.innerHeight;
+            camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 100);
+            updateCameraPosition();
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.12;
+            container.appendChild(renderer.domElement);
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.68);
+            scene.add(ambientLight);
+
+            dirLight = new THREE.DirectionalLight(0xfffbeb, 1.05);
+            dirLight.position.set(5, 13, 6);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 1024;
+            dirLight.shadow.mapSize.height = 1024;
+            dirLight.shadow.camera.near = 2;
+            dirLight.shadow.camera.far = 30;
+            const d = 8.5;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            dirLight.shadow.bias = -0.0005;
+            scene.add(dirLight);
+
+            const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.35);
+            rimLight.position.set(-6, 7, -5);
+            scene.add(rimLight);
+
+            const planeGeo = new THREE.PlaneGeometry(60, 60);
+            const planeMat = new THREE.MeshStandardMaterial({
+                color: theme.bgColor,
+                roughness: 0.88,
+                metalness: 0.05
+            });
+            tableMesh = new THREE.Mesh(planeGeo, planeMat);
+            tableMesh.rotation.x = -Math.PI / 2;
+            tableMesh.position.y = 0;
+            tableMesh.receiveShadow = true;
+            scene.add(tableMesh);
+
+            gridHelper = new THREE.GridHelper(28, 28, theme.gridColor, theme.gridColor);
+            gridHelper.position.y = 0.002;
+            gridHelper.material.opacity = 0.25;
+            gridHelper.material.transparent = true;
+            scene.add(gridHelper);
+
+            syncDiceCount(state.diceCount, false);
+            renderer.render(scene, camera);
+
+            window.addEventListener('resize', handleViewportResize);
+            window.addEventListener('orientationchange', () => {
+                handleViewportResize();
+                setTimeout(handleViewportResize, 160);
+                setTimeout(handleViewportResize, 380);
+            });
+        }
+
+        // =========================================================
+        // 3.6 自適應攝影機視距與多面骰動態陣列校正引擎
+        // =========================================================
+        function updateCameraPosition() {
+            if (!camera) return;
+            const { aspect, isCompactLandscape, isTablet } = getViewportProfile();
+
+            // 根據長寬比計算水平與垂直視場安全倍率
+            let zoomFactor = 1.0;
+            if (isCompactLandscape) {
+                // 手機橫放：左右兩側各有懸浮控制欄，需適度拉高視距確保 5x2 寬排陣列完整落在中央安全區
+                const wideCompensation = aspect > 2.0 ? 1.12 : 1.02;
+                const countScale = state.diceCount > 6 ? 1.18 : (state.diceCount > 3 ? 1.06 : 0.94);
+                zoomFactor = wideCompensation * countScale;
+                camera.position.set(0, 9.6 * zoomFactor, 5.4 * zoomFactor);
+                camera.lookAt(0, 0, 0.05);
+            } else if (isTablet) {
+                // 平板直橫向
+                const aspectScale = aspect < 1.0 ? (1.0 / aspect) * 0.82 : 0.96;
+                const countScale = state.diceCount > 6 ? 1.12 : 1.0;
+                zoomFactor = aspectScale * countScale;
+                camera.position.set(0, 9.5 * zoomFactor, 5.9 * zoomFactor);
+                camera.lookAt(0, 0, 0.25);
+            } else {
+                // 手機直立模式：上下有頂部總分卡與底部操作區，微調 lookAt 讓骰子落在螢幕中上方可視區
+                const narrowScale = aspect < 0.72 ? (0.72 / aspect) * 0.84 : 1.0;
+                const countScale = state.diceCount > 6 ? 1.15 : (state.diceCount > 3 ? 1.05 : 1.0);
+                zoomFactor = narrowScale * countScale;
+                camera.position.set(0, 9.8 * zoomFactor, 6.2 * zoomFactor);
+                camera.lookAt(0, 0, 0.42);
+            }
+        }
+
+        // 重新計算並平滑過渡現有骰子在當前螢幕方向下的目標落點
+        function reflowDiceTargets() {
+            if (!diceObjects.length) return;
+            const spec = getDiceTypeSpec(state.diceType);
+            const positions = getGridPositions(state.diceCount);
+            diceObjects.forEach((d, idx) => {
+                if (positions[idx]) {
+                    d.targetPos.set(positions[idx].x, spec.restY, positions[idx].z);
+                }
+            });
+        }
+
+        function handleViewportResize() {
+            if (!camera || !renderer) return;
+            camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+            camera.updateProjectionMatrix();
+            updateCameraPosition();
+            reflowDiceTargets();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        /**
+         * ==========================================
+         * 4. 真實物理自由翻滾、彈性碰撞與自然傾倒貼合系統
+         *    (無預先抽籤、無落地前刻意轉向，完全靜止後才讀取朝上面)
+         * ==========================================
+         */
+        function getGridPositions(count) {
+            const positions = [];
+            const { isLandscape, isCompactLandscape } = getViewportProfile();
+
+            // 橫放時採用「寬排少列」（例如 10 顆為 5x2，6 顆為 3x2），避免上下超出視窗
+            // 直立時採用「窄排多列」（例如 10 顆為 3+3+3+1 或 4+4+2），避免左右超出窄螢幕
+            let cols;
+            if (isCompactLandscape || isLandscape) {
+                cols = count <= 3 ? count : (count <= 8 ? Math.ceil(count / 2) : 5);
+            } else {
+                cols = count <= 2 ? count : (count <= 6 ? 3 : 4);
+            }
+
+            const rows = Math.ceil(count / cols);
+            const spacingX = isCompactLandscape ? 1.48 : 1.62;
+            const spacingZ = isCompactLandscape ? 1.52 : 1.62;
+
+            let idx = 0;
+            for (let r = 0; r < rows; r++) {
+                const itemsInThisRow = Math.min(cols, count - idx);
+                const rowWidth = (itemsInThisRow - 1) * spacingX;
+                const z = (r - (rows - 1) / 2) * spacingZ;
+
+                for (let c = 0; c < itemsInThisRow; c++) {
+                    const x = -rowWidth / 2 + c * spacingX;
+                    positions.push({ x, z });
+                    idx++;
+                }
+            }
+            return positions;
+        }
+
+        function createDiceMesh(typeId, styleId) {
+            const bundle = getDiceGeometryBundle(typeId);
+            const materials = getDiceMaterials(typeId, styleId);
+            const mesh = new THREE.Mesh(bundle.geometry, materials);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+
+            const edgeLine = new THREE.LineSegments(bundle.edgesGeometry, getEdgeLineMaterial(styleId));
+            edgeLine.name = 'edgeLine';
+            edgeLine.visible = typeId !== 'D6';
+            mesh.add(edgeLine);
+
+            return mesh;
+        }
+
+        function selectDiceType(newTypeId) {
+            if (state.diceType === newTypeId) {
+                rollDice();
+                return;
+            }
+            state.diceType = newTypeId;
+            const spec = getDiceTypeSpec(newTypeId);
+
+            diceObjects.forEach(d => {
+                const bundle = getDiceGeometryBundle(newTypeId);
+                d.mesh.geometry = bundle.geometry;
+                d.mesh.material = getDiceMaterials(newTypeId, state.currentStyleId);
+
+                const oldEdge = d.mesh.getObjectByName('edgeLine');
+                if (oldEdge) d.mesh.remove(oldEdge);
+
+                const newEdge = new THREE.LineSegments(bundle.edgesGeometry, getEdgeLineMaterial(state.currentStyleId));
+                newEdge.name = 'edgeLine';
+                newEdge.visible = newTypeId !== 'D6';
+                d.mesh.add(newEdge);
+
+                d.value = Math.floor(Math.random() * spec.sides) + 1;
+                d.targetPos.y = spec.restY;
+            });
+
+            renderDiceTypeSelector();
+            updateControlUI();
+            rollDice();
+        }
+
+        function syncDiceCount(newCount, playPopSound = true) {
+            const clamped = Math.min(Math.max(newCount, MIN_DICE), MAX_DICE);
+            state.diceCount = clamped;
+            const spec = getDiceTypeSpec(state.diceType);
+
+            if (state.isRolling) {
+                state.isRolling = false;
+                diceObjects.forEach(d => {
+                    d.animating = false;
+                    d.settled = true;
+                    d.vel.set(0, 0, 0);
+                    d.angularVel.set(0, 0, 0);
+                    d.mesh.position.y = spec.restY;
+                    const topInfo = detectRestFaceInfo(state.diceType, d.mesh.quaternion);
+                    const flatQuat = new THREE.Quaternion().setFromUnitVectors(topInfo.worldNormal, topInfo.targetDir);
+                    d.mesh.quaternion.premultiply(flatQuat).normalize();
+                    d.value = topInfo.value;
+                });
+            }
+
+            while (diceObjects.length < state.diceCount) {
+                const mesh = createDiceMesh(state.diceType, state.currentStyleId);
+                const initVal = Math.floor(Math.random() * spec.sides) + 1;
+                const initQuat = getTargetQuaternionForValue(state.diceType, initVal, (Math.random() - 0.5) * 0.6);
+                mesh.quaternion.copy(initQuat);
+                mesh.position.set(0, spec.restY, 0);
+                mesh.scale.set(0.01, 0.01, 0.01);
+                scene.add(mesh);
+
+                diceObjects.push({
+                    mesh,
+                    value: initVal,
+                    targetPos: new THREE.Vector3(0, spec.restY, 0),
+                    targetScale: 1,
+                    animating: false,
+                    settled: true,
+                    vel: new THREE.Vector3(0, 0, 0),
+                    angularVel: new THREE.Vector3(0, 0, 0),
+                    bounceCount: 0,
+                    lastSoundTime: 0,
+                    rollTime: 0
+                });
+            }
+
+            while (diceObjects.length > state.diceCount) {
+                const removed = diceObjects.pop();
+                scene.remove(removed.mesh);
+            }
+
+            const positions = getGridPositions(state.diceCount);
+            diceObjects.forEach((d, idx) => {
+                d.targetPos.set(positions[idx].x, spec.restY, positions[idx].z);
+                d.targetScale = 1;
+            });
+
+            updateCameraPosition();
+
+            if (playPopSound) {
+                soundEngine.playBounce(0.35);
+            }
+            updateControlUI();
+        }
+
+        function rollDice() {
+            state.isRolling = true;
+            const spec = getDiceTypeSpec(state.diceType);
+
+            if (navigator.vibrate) {
+                try { navigator.vibrate([22, 28, 18]); } catch (e) {}
+            }
+            soundEngine.playThrow();
+
+            const totalEl = document.getElementById('total-score');
+            const hintEl = document.getElementById('status-hint');
+            totalEl.textContent = '...';
+            hintEl.textContent = `${state.diceType} 自由翻滾中...`;
+            hintEl.className = 'mt-0.5 text-[11px] font-bold text-amber-300 tracking-wide animate-pulse';
+
+            const gridPositions = getGridPositions(state.diceCount);
+            // 隨機決定本輪從左側、右側或上方偏斜方向自然拋出
+            const throwAngle = Math.random() * Math.PI * 2;
+            const throwDirX = Math.cos(throwAngle);
+            const throwDirZ = Math.sin(throwAngle) * 0.55;
+
+            diceObjects.forEach((d, idx) => {
+                const aimX = gridPositions[idx].x + (Math.random() - 0.5) * 0.35;
+                const aimZ = gridPositions[idx].z + (Math.random() - 0.5) * 0.35;
+
+                // 起始拋出高度與偏移位置（完全不預先決定最終點數）
+                const launchHeight = 3.6 + Math.random() * 1.4;
+                const launchOffset = 2.0 + Math.random() * 1.1;
+
+                d.mesh.position.set(
+                    aimX - throwDirX * launchOffset,
+                    launchHeight,
+                    aimZ - throwDirZ * launchOffset
+                );
+                d.mesh.scale.set(1, 1, 1);
+
+                // 完全隨機的初始三軸空間姿態
+                d.mesh.rotation.set(
+                    Math.random() * Math.PI * 2,
+                    Math.random() * Math.PI * 2,
+                    Math.random() * Math.PI * 2
+                );
+
+                // 給予朝向桌面中央區域的自然拋射初速與微幅向上拋物線初速
+                const flightTimeApprox = 0.52 + Math.random() * 0.14;
+                d.vel.set(
+                    (aimX - d.mesh.position.x) / flightTimeApprox + (Math.random() - 0.5) * 0.9,
+                    1.2 + Math.random() * 1.8,
+                    (aimZ - d.mesh.position.z) / flightTimeApprox + (Math.random() - 0.5) * 0.9
+                );
+
+                // 三軸高速隨機角速度（自旋動量），讓骰子在空中與落地後真實翻滾
+                const spinDirX = Math.random() > 0.5 ? 1 : -1;
+                const spinDirY = Math.random() > 0.5 ? 1 : -1;
+                const spinDirZ = Math.random() > 0.5 ? 1 : -1;
+                d.angularVel.set(
+                    spinDirX * (13 + Math.random() * 11),
+                    spinDirY * (10 + Math.random() * 11),
+                    spinDirZ * (13 + Math.random() * 11)
+                );
+
+                d.targetPos.set(aimX, spec.restY, aimZ);
+                d.bounceCount = 0;
+                d.lastSoundTime = 0;
+                d.rollTime = 0;
+                d.settled = false;
+                d.animating = true;
+            });
+        }
+
+        function updatePhysics(dt) {
+            const safeDt = Math.min(dt, 0.04);
+            const spec = getDiceTypeSpec(state.diceType);
+            const restY = spec.restY;
+            const worldUp = new THREE.Vector3(0, 1, 0);
+            const nowSec = performance.now() * 0.001;
+
+            // 動態計算可視桌面邊界，防止骰子飛出鏡頭外
+            const { isCompactLandscape } = getViewportProfile();
+            const boundX = isCompactLandscape ? 4.3 : 3.2;
+            const boundZ = isCompactLandscape ? 2.6 : 3.4;
+
+            let anyStillMoving = false;
+
+            // 1. 逐顆進行剛體重力、拋物線運動、桌面彈性反彈、力矩擾動與自然傾倒貼平
+            diceObjects.forEach((d) => {
+                d.mesh.scale.lerp(new THREE.Vector3(d.targetScale, d.targetScale, d.targetScale), 12 * safeDt);
+
+                if (!d.animating || d.settled) {
+                    if (!state.isRolling) {
+                        d.mesh.position.lerp(d.targetPos, 10 * safeDt);
+                    }
+                    return;
+                }
+
+                anyStillMoving = true;
+                d.rollTime += safeDt;
+
+                // 重力加速度作用於垂直速度
+                d.vel.y += GRAVITY * safeDt;
+
+                // 更新空間位置
+                d.mesh.position.x += d.vel.x * safeDt;
+                d.mesh.position.y += d.vel.y * safeDt;
+                d.mesh.position.z += d.vel.z * safeDt;
+
+                // 空氣微阻尼
+                d.vel.x *= Math.pow(0.82, safeDt);
+                d.vel.z *= Math.pow(0.82, safeDt);
+
+                // 桌面彈性邊界反彈（若撞到無形桌框則自然彈回並產生旋轉擾動）
+                if (Math.abs(d.mesh.position.x) > boundX) {
+                    d.mesh.position.x = Math.sign(d.mesh.position.x) * boundX;
+                    d.vel.x = -d.vel.x * 0.55;
+                    d.angularVel.z += d.vel.x * 2.2;
+                }
+                if (Math.abs(d.mesh.position.z) > boundZ) {
+                    d.mesh.position.z = Math.sign(d.mesh.position.z) * boundZ;
+                    d.vel.z = -d.vel.z * 0.55;
+                    d.angularVel.x -= d.vel.z * 2.2;
+                }
+
+                // 檢測與桌面 (y = restY) 的碰撞與反彈
+                if (d.mesh.position.y <= restY) {
+                    const impactSpeed = Math.abs(d.vel.y);
+                    d.mesh.position.y = restY;
+
+                    if (impactSpeed > 1.15) {
+                        // 真實彈性反彈，恢復係數隨彈跳次數略微衰減
+                        const restitution = Math.max(0.24, BOUNCE_RESTITUTION - d.bounceCount * 0.06);
+                        d.vel.y = impactSpeed * restitution;
+                        d.bounceCount++;
+
+                        // 地面摩擦力減緩水平滑行，並將部分線動量轉化為翻滾角動量
+                        d.vel.x *= TABLE_FRICTION;
+                        d.vel.z *= TABLE_FRICTION;
+
+                        // 模擬多面體尖角觸地產生的隨機力矩擾動，讓骰子自然翻滾而非死板自轉
+                        const torqueImpulse = Math.min(impactSpeed * 0.95, 7.5);
+                        d.angularVel.x += (Math.random() - 0.5) * torqueImpulse + d.vel.z * 1.4;
+                        d.angularVel.y += (Math.random() - 0.5) * torqueImpulse * 0.65;
+                        d.angularVel.z += (Math.random() - 0.5) * torqueImpulse - d.vel.x * 1.4;
+
+                        // 播放與撞擊力道成正比的碰撞音效
+                        if (nowSec - d.lastSoundTime > BOUNCE_SOUND_COOLDOWN) {
+                            const soundIntensity = Math.min(impactSpeed / 12.0, 1.0);
+                            if (soundIntensity > 0.1) {
+                                soundEngine.playBounce(soundIntensity);
+                                d.lastSoundTime = nowSec;
+                            }
+                        }
+                    } else {
+                        // 垂直彈跳已耗盡，貼緊桌面進入滑行與重力傾倒階段
+                        d.vel.y = 0;
+                        d.vel.x *= Math.pow(0.06, safeDt);
+                        d.vel.z *= Math.pow(0.06, safeDt);
+                        d.angularVel.multiplyScalar(Math.pow(0.08, safeDt));
+                    }
+                } else {
+                    // 空中角速度阻尼
+                    d.angularVel.multiplyScalar(Math.pow(ANGULAR_DAMPING, safeDt * 60));
+                }
+
+                // 套用當前角速度更新三維旋轉（完全自由旋轉，不設任何目標點數）
+                const angSpeed = d.angularVel.length();
+                if (angSpeed > 0.001) {
+                    const axis = d.angularVel.clone().divideScalar(angSpeed);
+                    const deltaQuat = new THREE.Quaternion().setFromAxisAngle(axis, angSpeed * safeDt);
+                    d.mesh.quaternion.premultiply(deltaQuat).normalize();
+                }
+
+                // 當骰子貼近桌面且速度、角速度皆已降至低速時，模擬真實重力讓多面體自然傾倒貼平桌面
+                const horizSpeed = Math.hypot(d.vel.x, d.vel.z);
+                const isOnGround = d.mesh.position.y <= restY + 0.015 && Math.abs(d.vel.y) < 0.35;
+
+                if (isOnGround && horizSpeed < 1.35 && angSpeed < 4.5) {
+                    // 即時偵測當下哪一面最朝上（即底面最貼地），順應重力自然放平，絕不強扭水平朝向
+                    const topInfo = detectRestFaceInfo(state.diceType, d.mesh.quaternion);
+                    const gravityFlatQuat = new THREE.Quaternion().setFromUnitVectors(topInfo.worldNormal, topInfo.targetDir);
+                    const targetFlatQuat = gravityFlatQuat.multiply(d.mesh.quaternion).normalize();
+
+                    // 平滑模擬重力傾倒貼平（越接近放平越快穩定）
+                    const settleRate = Math.min(1.0, 14.0 * safeDt);
+                    d.mesh.quaternion.slerp(targetFlatQuat, settleRate).normalize();
+
+                    // 檢查是否已完全貼平且所有線速度與角速度歸零
+                    const newTopInfo = detectRestFaceInfo(state.diceType, d.mesh.quaternion);
+                    if (newTopInfo.alignment > 0.9992 && horizSpeed < 0.06 && angSpeed < 0.25) {
+                        d.mesh.quaternion.copy(targetFlatQuat);
+                        d.mesh.position.y = restY;
+                        d.vel.set(0, 0, 0);
+                        d.angularVel.set(0, 0, 0);
+                        d.settled = true;
+                        d.animating = false;
+                        // 真正靜止後才讀取朝正上方那一面的數值！
+                        d.value = newTopInfo.value;
+                    }
+                }
+
+                // 極端情況安全保底（超過 3.8 秒強制依當前自然朝上面貼平靜止）
+                if (d.rollTime > 3.8 && !d.settled) {
+                    const finalTop = detectRestFaceInfo(state.diceType, d.mesh.quaternion);
+                    const flatQuat = new THREE.Quaternion().setFromUnitVectors(finalTop.worldNormal, finalTop.targetDir);
+                    d.mesh.quaternion.premultiply(flatQuat).normalize();
+                    d.mesh.position.y = restY;
+                    d.vel.set(0, 0, 0);
+                    d.angularVel.set(0, 0, 0);
+                    d.settled = true;
+                    d.animating = false;
+                    d.value = finalTop.value;
+                }
+            });
+
+            // 2. 多顆骰子之間的真實彈性碰撞推開與動量交換
+            const minSafeDist = spec.collisionRadius * 1.85;
+            for (let i = 0; i < diceObjects.length; i++) {
+                for (let j = i + 1; j < diceObjects.length; j++) {
+                    const dA = diceObjects[i];
+                    const dB = diceObjects[j];
+                    const a = dA.mesh.position;
+                    const b = dB.mesh.position;
+
+                    // 僅在垂直高度相近時才發生立體碰撞
+                    if (Math.abs(a.y - b.y) > DICE_SIZE * 0.95) continue;
+
+                    const dx = b.x - a.x;
+                    const dz = b.z - a.z;
+                    const distSq = dx * dx + dz * dz;
+
+                    if (distSq < minSafeDist * minSafeDist && distSq > 0.0001) {
+                        const dist = Math.sqrt(distSq);
+                        const overlap = (minSafeDist - dist) * 0.52;
+                        const nx = dx / dist;
+                        const nz = dz / dist;
+
+                        // 分離重疊位置
+                        a.x -= nx * overlap;
+                        a.z -= nz * overlap;
+                        b.x += nx * overlap;
+                        b.z += nz * overlap;
+
+                        // 計算相對速度並進行彈性碰撞動量交換
+                        const rvx = dB.vel.x - dA.vel.x;
+                        const rvz = dB.vel.z - dA.vel.z;
+                        const velAlongNormal = rvx * nx + rvz * nz;
+
+                        if (velAlongNormal < 0) {
+                            const impulse = -(1 + 0.65) * velAlongNormal * 0.5;
+                            dA.vel.x -= impulse * nx;
+                            dA.vel.z -= impulse * nz;
+                            dB.vel.x += impulse * nx;
+                            dB.vel.z += impulse * nz;
+
+                            // 碰撞同時帶動自然旋轉變化
+                            dA.angularVel.x += nz * impulse * 3.5;
+                            dA.angularVel.z -= nx * impulse * 3.5;
+                            dB.angularVel.x -= nz * impulse * 3.5;
+                            dB.angularVel.z += nx * impulse * 3.5;
+
+                            // 若原本已靜止的骰子被撞開，重新喚醒物理模擬直到再次靜止
+                            if (Math.abs(velAlongNormal) > 0.45) {
+                                if (dA.settled) { dA.settled = false; dA.animating = true; anyStillMoving = true; }
+                                if (dB.settled) { dB.settled = false; dB.animating = true; anyStillMoving = true; }
+
+                                if (nowSec - Math.max(dA.lastSoundTime, dB.lastSoundTime) > BOUNCE_SOUND_COOLDOWN) {
+                                    soundEngine.playBounce(Math.min(Math.abs(velAlongNormal) / 8.0, 0.85));
+                                    dA.lastSoundTime = nowSec;
+                                    dB.lastSoundTime = nowSec;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 只有當場上所有骰子都真正停止移動與旋轉後，才結算並讀出數值
+            if (state.isRolling && !anyStillMoving) {
+                onRollComplete();
+            }
+        }
+
+        function onRollComplete() {
+            state.isRolling = false;
+
+            // 再次從每顆靜止骰子的最終世界座標朝上面讀取精確數值
+            const values = diceObjects.map(d => {
+                const topInfo = detectRestFaceInfo(state.diceType, d.mesh.quaternion);
+                d.value = topInfo.value;
+                return d.value;
+            });
+            const sum = values.reduce((acc, v) => acc + v, 0);
+
+            const totalEl = document.getElementById('total-score');
+            const hintEl = document.getElementById('status-hint');
+            const resultCard = document.getElementById('result-card');
+
+            totalEl.textContent = sum;
+            hintEl.textContent = `${state.diceCount} 顆 ${state.diceType} 總和`;
+            hintEl.className = 'mt-0.5 text-[11px] font-medium text-gray-300 tracking-wide';
+
+            resultCard.classList.remove('animate-pop');
+            void resultCard.offsetWidth;
+            resultCard.classList.add('animate-pop');
+
+            state.history.unshift(sum);
+            if (state.history.length > 5) {
+                state.history.pop();
+            }
+            renderHistory();
+
+            soundEngine.playComplete();
+            if (navigator.vibrate) {
+                try { navigator.vibrate(25); } catch (e) {}
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = clock ? clock.getDelta() : 0.016;
+            updatePhysics(dt);
+            if (renderer && scene && camera) {
+                renderer.render(scene, camera);
+            }
+        }
+
+        /**
+         * ==========================================
+         * 5. UI 渲染與互動事件綁定
+         * ==========================================
+         */
+        function renderDiceTypeSelector() {
+            const container = document.getElementById('dice-type-selector');
+            container.innerHTML = '';
+
+            DICE_TYPES.forEach(t => {
+                const isSelected = t.id === state.diceType;
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = t.label;
+                btn.className = `btn-press h-9 rounded-xl text-xs font-black tracking-wide border transition-all ${
+                    isSelected
+                        ? 'bg-amber-400 text-gray-950 border-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.4)]'
+                        : 'bg-white/10 text-gray-200 border-white/10 hover:bg-white/20'
+                }`;
+
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    selectDiceType(t.id);
+                });
+
+                container.appendChild(btn);
+            });
+
+            const currentSpec = getDiceTypeSpec(state.diceType);
+            document.getElementById('current-dice-type-desc').textContent = currentSpec.title;
+        }
+
+        function renderStyleSelector() {
+            const container = document.getElementById('style-selector');
+            container.innerHTML = '';
+
+            DICE_STYLES.forEach(style => {
+                const isSelected = style.id === state.currentStyleId;
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `btn-press shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${
+                    isSelected
+                        ? 'bg-white/20 border-amber-400 text-white shadow-[0_0_12px_rgba(251,191,36,0.35)]'
+                        : 'bg-white/5 border-white/10 text-gray-300 hover:bg-white/10'
+                }`;
+
+                const swatch = document.createElement('span');
+                swatch.className = 'w-3.5 h-3.5 rounded-md flex items-center justify-center shadow-inner border border-white/25 shrink-0';
+                swatch.style.background = style.previewBg;
+
+                const dot = document.createElement('span');
+                dot.className = 'w-1.5 h-1.5 rounded-full';
+                dot.style.backgroundColor = style.previewDot;
+                swatch.appendChild(dot);
+
+                const label = document.createElement('span');
+                label.textContent = style.name;
+
+                btn.appendChild(swatch);
+                btn.appendChild(label);
+
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    selectDiceStyle(style.id);
+                });
+
+                container.appendChild(btn);
+            });
+        }
+
+        function selectDiceStyle(styleId) {
+            state.currentStyleId = styleId;
+            const styleObj = DICE_STYLES.find(s => s.id === styleId);
+            if (styleObj) {
+                document.getElementById('current-style-name').textContent = styleObj.name;
+            }
+            const newMaterials = getDiceMaterials(state.diceType, styleId);
+            const newEdgeMat = getEdgeLineMaterial(styleId);
+
+            diceObjects.forEach(d => {
+                d.mesh.material = newMaterials;
+                const edgeObj = d.mesh.getObjectByName('edgeLine');
+                if (edgeObj) {
+                    edgeObj.material = newEdgeMat;
+                }
+            });
+            soundEngine.playBounce(0.3);
+            renderStyleSelector();
+        }
+
+        function updateControlUI() {
+            const count = state.diceCount;
+            const { isCompactLandscape } = getViewportProfile();
+            document.getElementById('roll-btn-text').textContent = isCompactLandscape
+                ? `擲 ${count} 顆 ${state.diceType}`
+                : `擲出 ${count} 顆 ${state.diceType} 骰子`;
+
+            const minusBtn = document.getElementById('btn-minus');
+            const plusBtn = document.getElementById('btn-plus');
+            minusBtn.style.opacity = count <= MIN_DICE ? '0.4' : '1';
+            plusBtn.style.opacity = count >= MAX_DICE ? '0.4' : '1';
+
+            const visibleQuickCounts = isCompactLandscape ? [1, 2, 6] : [1, 2, 3, 5, 6];
+            document.querySelectorAll('.quick-count-btn').forEach(btn => {
+                const btnVal = parseInt(btn.getAttribute('data-count'), 10);
+                if (btnVal === count) {
+                    btn.className = 'quick-count-btn btn-press flex-1 min-w-[32px] h-9 rounded-xl text-xs font-extrabold bg-amber-400 text-gray-950 shadow';
+                } else {
+                    btn.className = 'quick-count-btn btn-press flex-1 min-w-[32px] h-9 rounded-xl text-xs font-extrabold bg-white/10 text-gray-200 hover:bg-white/20';
+                }
+            });
+
+            const badge = document.getElementById('custom-count-badge');
+            if (!visibleQuickCounts.includes(count)) {
+                badge.textContent = `${count}顆`;
+                badge.classList.remove('hidden');
+                badge.classList.add('flex');
+            } else {
+                badge.classList.add('hidden');
+                badge.classList.remove('flex');
+            }
+        }
+
+        function renderHistory() {
+            const listEl = document.getElementById('history-list');
+            if (state.history.length === 0) {
+                listEl.innerHTML = '<span class="text-gray-400 font-normal">尚無紀錄</span>';
+                return;
+            }
+            listEl.innerHTML = state.history.map((score, i) => `
+                <span class="px-1.5 py-0.5 rounded-md ${i === 0 ? 'bg-amber-400/25 text-amber-300 border border-amber-400/40' : 'bg-white/10 text-gray-300'}">
+                    ${score}
+                </span>
+            `).join('');
+        }
+
+        function cycleTableTheme() {
+            state.currentTableIndex = (state.currentTableIndex + 1) % TABLE_THEMES.length;
+            const theme = TABLE_THEMES[state.currentTableIndex];
+
+            document.body.style.backgroundColor = theme.bgColor;
+            const themeMeta = document.getElementById('meta-theme-color');
+            if (themeMeta) themeMeta.setAttribute('content', theme.bgColor);
+
+            document.getElementById('table-label').textContent = theme.name;
+            const dotEl = document.getElementById('table-dot');
+            dotEl.className = `w-3 h-3 rounded-full border border-white/40 ${theme.dotClass}`;
+
+            if (scene && tableMesh && gridHelper) {
+                scene.background = new THREE.Color(theme.bgColor);
+                scene.fog = new THREE.FogExp2(theme.fogColor, 0.028);
+                tableMesh.material.color.set(theme.bgColor);
+
+                scene.remove(gridHelper);
+                gridHelper = new THREE.GridHelper(28, 28, theme.gridColor, theme.gridColor);
+                gridHelper.position.y = 0.002;
+                gridHelper.material.opacity = 0.25;
+                gridHelper.material.transparent = true;
+                scene.add(gridHelper);
+            }
+            soundEngine.playBounce(0.25);
+        }
+
+        function toggleSound() {
+            state.soundEnabled = !state.soundEnabled;
+            const onIcon = document.getElementById('icon-sound-on');
+            const offIcon = document.getElementById('icon-sound-off');
+            if (state.soundEnabled) {
+                onIcon.classList.remove('hidden');
+                offIcon.classList.add('hidden');
+                soundEngine.playBounce(0.4);
+            } else {
+                onIcon.classList.add('hidden');
+                offIcon.classList.remove('hidden');
+            }
+        }
+
+        function bindEvents() {
+            const canvasContainer = document.getElementById('canvas-container');
+            canvasContainer.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                rollDice();
+            });
+
+            document.getElementById('btn-roll').addEventListener('click', (e) => {
+                e.stopPropagation();
+                rollDice();
+            });
+
+            document.getElementById('btn-minus').addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (state.diceCount > MIN_DICE) {
+                    syncDiceCount(state.diceCount - 1);
+                }
+            });
+
+            document.getElementById('btn-plus').addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (state.diceCount < MAX_DICE) {
+                    syncDiceCount(state.diceCount + 1);
+                }
+            });
+
+            document.querySelectorAll('.quick-count-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const count = parseInt(btn.getAttribute('data-count'), 10);
+                    syncDiceCount(count);
+                });
+            });
+
+            document.getElementById('btn-table').addEventListener('click', (e) => {
+                e.stopPropagation();
+                cycleTableTheme();
+            });
+
+            document.getElementById('btn-sound').addEventListener('click', (e) => {
+                e.stopPropagation();
+                toggleSound();
+            });
+
+            window.addEventListener('resize', updateControlUI);
+            window.addEventListener('orientationchange', () => setTimeout(updateControlUI, 160));
+
+            window.addEventListener('keydown', (e) => {
+                if (e.code === 'Space') {
+                    e.preventDefault();
+                    rollDice();
+                }
+            });
+        }
+
+        // 啟動應用程式
+        window.onload = function () {
+            initThreeJS();
+            renderDiceTypeSelector();
+            renderStyleSelector();
+            updateControlUI();
+            bindEvents();
+            animate();
+        };
+    </script>
+</body>
+</html>
