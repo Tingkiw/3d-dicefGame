@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>隱私權政策 · 3D 桌遊立體擲骰器</title>
+    <meta name="theme-color" content="#0c3b28">
+    <style>
+        :root { color-scheme: dark; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: max(1.25rem, env(safe-area-inset-top)) 1.25rem max(2rem, env(safe-area-inset-bottom));
+            background: #0c3b28;
+            color: #e5e7eb;
+            font-family: 'Inter', 'Noto Sans TC', system-ui, -apple-system, 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+            line-height: 1.75;
+        }
+        main {
+            max-width: 720px;
+            margin: 0 auto;
+            background: rgba(17, 24, 39, 0.78);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 1.25rem;
+            padding: 1.5rem 1.4rem 2rem;
+        }
+        h1 { font-size: 1.45rem; margin: 0 0 0.25rem; color: #fff; }
+        h2 { font-size: 1.05rem; margin: 1.75rem 0 0.4rem; color: #fcd34d; }
+        p, li { font-size: 0.95rem; }
+        ul { padding-left: 1.25rem; margin: 0.4rem 0; }
+        a { color: #fcd34d; }
+        .muted { color: #9ca3af; font-size: 0.85rem; }
+        .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-top: 0.6rem; }
+        button, .back {
+            font: inherit; font-size: 0.9rem; font-weight: 700;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 0.75rem;
+            padding: 0.5rem 0.9rem;
+            background: rgba(255, 255, 255, 0.1);
+            color: #f3f4f6;
+            cursor: pointer;
+            text-decoration: none;
+        }
+        button.primary { background: #fbbf24; color: #111827; border-color: #fbbf24; }
+        #consent-status { font-size: 0.85rem; color: #a7f3d0; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>隱私權政策</h1>
+    <p class="muted">適用於「3D 桌遊立體擲骰器」· 最後更新：2026 年 12 月 6 日</p>
+
+    <h2>1. 我們不需要你提供任何個人資料</h2>
+    <p>本 App 不需註冊或登入，也不會要求你輸入姓名、電子郵件等個人資料。擲骰結果與歷史紀錄只存在你的裝置畫面上，關閉頁面後即消失，不會上傳。</p>
+
+    <h2>2. 使用統計（Google Analytics 4）</h2>
+    <p>為了解 App 的使用情況並持續改善，我們使用 Google 提供的 Google Analytics 4（GA4）。GA4 會使用 Cookie 等技術蒐集以下<strong>匿名、彙總</strong>的資訊：</p>
+    <ul>
+        <li>造訪次數、停留時間、來源網站</li>
+        <li>裝置類型、作業系統、瀏覽器、螢幕尺寸、語言</li>
+        <li>大致地區（國家／城市層級，由 Google 依 IP 推估）</li>
+        <li>App 內操作：擲骰時的骰子種類、顆數、材質、螢幕方向；切換材質；點擊贊助按鈕</li>
+    </ul>
+    <p>我們<strong>不會</strong>記錄擲出的點數，也無法透過 GA4 得知你的身分。統計資料保留期間為 14 個月。Google 如何處理這些資料，請參閱
+        <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener">Google 使用合作夥伴網站資料的方式</a>。</p>
+
+    <h2>3. 歐洲地區使用者</h2>
+    <p>若你位於歐洲經濟區、英國或瑞士，在你同意之前，GA4 不會儲存分析 Cookie。你可隨時在下方變更選擇。</p>
+    <div class="row">
+        <button class="primary" type="button" id="btn-grant">同意使用統計</button>
+        <button type="button" id="btn-deny">拒絕使用統計</button>
+        <span id="consent-status"></span>
+    </div>
+    <p class="muted">此選擇只儲存在你目前使用的瀏覽器中。</p>
+
+    <h2>4. 外部連結（Ko-fi 贊助）</h2>
+    <p>App 中的「贊助」按鈕會開啟外部網站 Ko-fi。你在 Ko-fi 上提供的任何資料（例如付款資訊）由 Ko-fi 及其金流服務處理，適用其各自的隱私權政策，本 App 無法取得。</p>
+
+    <h2>5. 廣告</h2>
+    <p>目前本 App 未放置任何廣告。若日後加入廣告，我們會先更新本政策。</p>
+
+    <h2>6. 政策變更與聯絡方式</h2>
+    <p>本政策如有修改，將更新於此頁並標註更新日期。若有任何問題，歡迎透過
+        <a href="https://github.com/Tingkiw/3d-dicefGame/issues" target="_blank" rel="noopener">GitHub Issues</a> 或
+        <a href="https://ko-fi.com/brainboss" target="_blank" rel="noopener">Ko-fi 頁面</a> 聯絡我們。</p>
+
+    <div class="row" style="margin-top: 1.75rem;">
+        <a class="back" href="./">← 回到擲骰器</a>
+    </div>
+</main>
+
+<script>
+    (function () {
+        const statusEl = document.getElementById('consent-status');
+        function show() {
+            let v = null;
+            try { v = localStorage.getItem('analytics_consent'); } catch (e) {}
+            statusEl.textContent = v === 'granted' ? '目前：已同意' : v === 'denied' ? '目前：已拒絕' : '目前：尚未選擇';
+        }
+        function set(v) {
+            try { localStorage.setItem('analytics_consent', v); } catch (e) {}
+            show();
+        }
+        document.getElementById('btn-grant').addEventListener('click', () => set('granted'));
+        document.getElementById('btn-deny').addEventListener('click', () => set('denied'));
+        show();
+    })();
+</script>
+</body>
+</html>

@@ -18,6 +18,29 @@
     <link rel="apple-touch-icon" id="apple-touch-icon">
     <link rel="manifest" id="app-manifest">
 
+    <!-- Google Analytics 4 + Consent Mode v2
+         歐洲經濟區 / 英國 / 瑞士（由 Google 依 IP 判斷）預設不存分析 Cookie，使用者同意後才開啟；
+         其他地區預設開啟分析。廣告相關一律關閉（尚未放廣告）。 -->
+    <script>
+        window.GA_MEASUREMENT_ID = 'G-YVRQD2PDHR';
+        window.dataLayer = window.dataLayer || [];
+        function gtag() { dataLayer.push(arguments); }
+        (function () {
+            const CONSENT_REGIONS = ['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IE','IT','LV','LT','LU','MT','NL','PL','PT','RO','SK','SI','ES','SE','IS','LI','NO','GB','CH'];
+            const adsDenied = { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' };
+            gtag('consent', 'default', Object.assign({ analytics_storage: 'denied', region: CONSENT_REGIONS, wait_for_update: 500 }, adsDenied));
+            gtag('consent', 'default', Object.assign({ analytics_storage: 'granted' }, adsDenied));
+            let saved = null;
+            try { saved = localStorage.getItem('analytics_consent'); } catch (e) {}
+            if (saved === 'granted' || saved === 'denied') {
+                gtag('consent', 'update', { analytics_storage: saved });
+            }
+            gtag('js', new Date());
+            gtag('config', window.GA_MEASUREMENT_ID);
+        })();
+    </script>
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-YVRQD2PDHR"></script>
+
     <!-- 載入 Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- 載入穩定版 Three.js r128 -->
@@ -164,6 +187,18 @@
         @media (orientation: portrait) and (max-width: 380px) {
             #table-label {
                 display: none;
+            }
+        }
+
+        /* 分析同意提示：直立放在總點數卡片下方；橫放放在中央上方、避開左右側欄 */
+        #consent-banner {
+            top: calc(max(0.75rem, env(safe-area-inset-top)) + 11rem);
+            width: min(92vw, 420px);
+        }
+        @media (orientation: landscape) and (max-height: 600px) {
+            #consent-banner {
+                top: calc(max(0.5rem, env(safe-area-inset-top)) + 3.4rem);
+                width: min(40vw, 340px);
             }
         }
 
@@ -430,7 +465,7 @@
                 <!-- 1. 多面骰種類選擇器 (D4 / D6 / D8 / D10 / D12 / D20) -->
                 <div class="panel-box glass-panel rounded-2xl p-2 shadow-xl">
                     <div class="panel-header flex items-center justify-between px-1.5 mb-1">
-                        <span class="text-[11px] font-bold text-gray-300 tracking-wider">骰子種類</span>
+                        <span class="text-[11px] font-bold text-gray-300 tracking-wider">骰子種類<a id="link-privacy" href="privacy.html" target="_blank" rel="noopener" class="ml-2 text-[10px] font-medium text-gray-500 underline underline-offset-2 hover:text-gray-300">隱私權</a></span>
                         <span id="current-dice-type-desc" class="text-[11px] font-extrabold text-amber-300 truncate max-w-[135px] text-right">D6 · 經典六面骰</span>
                     </div>
                     <div id="dice-type-selector" class="grid grid-cols-6 gap-1.5">
@@ -486,6 +521,15 @@
                 </button>
             </div>
         </footer>
+    </div>
+
+    <!-- 分析 Cookie 同意提示（僅歐洲時區且尚未選擇時顯示；不擋擲骰） -->
+    <div id="consent-banner" class="hidden fixed left-1/2 -translate-x-1/2 z-30 glass-panel rounded-2xl px-3.5 py-2.5 shadow-2xl items-center gap-3">
+        <p class="flex-1 text-[11px] leading-snug text-gray-200">
+            我們使用 Google Analytics 匿名統計使用情況以改善 App。<a href="privacy.html" target="_blank" rel="noopener" class="underline text-amber-300">隱私權政策</a>
+        </p>
+        <button id="consent-deny" type="button" class="btn-press shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/10 text-gray-200">拒絕</button>
+        <button id="consent-accept" type="button" class="btn-press shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-amber-400 text-gray-950">同意</button>
     </div>
 
     <script>
@@ -1930,6 +1974,12 @@
                 try { navigator.vibrate([22, 28, 18]); } catch (e) {}
             }
             soundEngine.playThrow();
+            trackEvent('roll_dice', {
+                dice_type: state.diceType,
+                dice_count: state.diceCount,
+                dice_style: state.currentStyleId,
+                orientation: getOrientationLabel()
+            });
 
             const totalEl = document.getElementById('total-score');
             const hintEl = document.getElementById('status-hint');
@@ -2318,6 +2368,9 @@
         }
 
         function selectDiceStyle(styleId) {
+            if (state.currentStyleId !== styleId) {
+                trackEvent('select_style', { dice_style: styleId });
+            }
             state.currentStyleId = styleId;
             const styleObj = DICE_STYLES.find(s => s.id === styleId);
             if (styleObj) {
@@ -2424,6 +2477,48 @@
             }
         }
 
+        // ------------------------------------------
+        // 使用統計（GA4）
+        // ------------------------------------------
+        function trackEvent(name, params) {
+            try { gtag('event', name, params || {}); } catch (e) {}
+        }
+
+        function getOrientationLabel() {
+            return window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
+        }
+
+        // 網頁無法準確得知國家：以裝置時區粗略判斷是否在歐洲，決定是否顯示同意提示。
+        // （實際是否需要同意由 Google 依 IP 判斷，見 <head> 的 consent default。）
+        function isLikelyEuropeTimezone() {
+            try {
+                const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+                return tz.startsWith('Europe/') || /^Atlantic\/(Reykjavik|Canary|Madeira|Azores|Faroe)$/.test(tz);
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function setupConsentBanner() {
+            const banner = document.getElementById('consent-banner');
+            if (!banner) return;
+            let saved = null;
+            try { saved = localStorage.getItem('analytics_consent'); } catch (e) {}
+            if (saved || !isLikelyEuropeTimezone()) return;
+
+            const choose = (value) => {
+                try { localStorage.setItem('analytics_consent', value); } catch (e) {}
+                gtag('consent', 'update', { analytics_storage: value });
+                banner.classList.add('hidden');
+                banner.classList.remove('flex');
+            };
+            banner.addEventListener('pointerdown', e => e.stopPropagation());
+            document.getElementById('consent-accept').addEventListener('click', e => { e.stopPropagation(); choose('granted'); });
+            document.getElementById('consent-deny').addEventListener('click', e => { e.stopPropagation(); choose('denied'); });
+            banner.classList.remove('hidden');
+            banner.classList.add('flex');
+        }
+
         function setupKofiButton() {
             const btn = document.getElementById('btn-kofi');
             if (!btn || !KOFI_USERNAME) return;
@@ -2432,7 +2527,10 @@
             btn.classList.add('flex');
             // 避免點擊冒泡到畫布觸發擲骰
             btn.addEventListener('pointerdown', e => e.stopPropagation());
-            btn.addEventListener('click', e => e.stopPropagation());
+            btn.addEventListener('click', e => {
+                e.stopPropagation();
+                trackEvent('kofi_click', { orientation: getOrientationLabel() });
+            });
         }
 
         function bindEvents() {
@@ -2498,6 +2596,12 @@
             updateControlUI();
             bindEvents();
             setupKofiButton();
+            setupConsentBanner();
+            const privacyLink = document.getElementById('link-privacy');
+            if (privacyLink) {
+                privacyLink.addEventListener('pointerdown', e => e.stopPropagation());
+                privacyLink.addEventListener('click', e => e.stopPropagation());
+            }
             animate();
         };
     </script>
